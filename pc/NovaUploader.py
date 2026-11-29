@@ -50,7 +50,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.7.6"
+APP_VERSION = "0.7.7"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -1306,6 +1306,24 @@ def apply_window_icon(master):
         return img
     except Exception:
         return None
+
+
+def center_window(win, master, w, h):
+    """把弹出窗口摆到主窗口正中。geometry 定位外框、winfo_rootx 给客户区，
+    所以要按实测差值补一次，否则会偏移标题栏的高度。"""
+    win.update_idletasks()
+    try:
+        top = master.winfo_toplevel()
+        x = top.winfo_rootx() + (top.winfo_width() - w) // 2
+        y = top.winfo_rooty() + (top.winfo_height() - h) // 2
+    except Exception:
+        x = y = 80
+    win.geometry("%dx%d+%d+%d" % (w, h, max(0, x), max(0, y)))
+    win.update_idletasks()
+    dx = win.winfo_rootx() - x
+    dy = win.winfo_rooty() - y
+    if dx or dy:
+        win.geometry("%dx%d+%d+%d" % (w, h, max(0, x - dx), max(0, y - dy)))
 
 
 def apply_dark_titlebar(win):
@@ -2769,7 +2787,6 @@ class LogWindow(tk.Toplevel):
         super().__init__(master)
         self.title("运行日志  ·  NovaUploader v%s" % APP_VERSION)
         self.configure(bg=THEME["bg"])
-        self.geometry("%dx%d" % (int(760 * s), int(460 * s)))
         self.txt = tk.Text(self, bg=THEME["card"], fg=THEME["text_dim"], bd=0,
                            highlightthickness=0, wrap="word", font=(FONT, 9),
                            insertbackground=THEME["text"], padx=int(10 * s), pady=int(8 * s))
@@ -2780,6 +2797,7 @@ class LogWindow(tk.Toplevel):
         self.txt.insert("end", "\n".join(lines) + "\n")
         self.txt.see("end")
         apply_dark_titlebar(self)
+        center_window(self, master, int(760 * s), int(460 * s))
 
     def append(self, line):
         self.txt.insert("end", line + "\n")
@@ -2826,26 +2844,7 @@ class AboutWindow(tk.Toplevel):
                  bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 8)).pack(
             anchor="w", padx=int(18 * s), pady=(int(14 * s), int(16 * s)))
 
-        self._center_on(master)
-
-    def _center_on(self, master):
-        """居中于主窗口，别让窗口跑到屏幕左上角。"""
-        w, h = self._win_w, self._win_h
-        self.update_idletasks()
-        try:
-            top = master.winfo_toplevel()
-            x = top.winfo_rootx() + (top.winfo_width() - w) // 2
-            y = top.winfo_rooty() + (top.winfo_height() - h) // 3
-        except Exception:
-            x = y = 80
-        self.geometry("%dx%d+%d+%d" % (w, h, max(0, x), max(0, y)))
-        # geometry 定位的是外框，winfo_rootx 给的是客户区，按实测差值再补一次
-        self.update_idletasks()
-        dx = self.winfo_rootx() - x
-        dy = self.winfo_rooty() - y
-        if dx or dy:
-            self.geometry("%dx%d+%d+%d"
-                          % (w, h, max(0, x - dx), max(0, y - dy)))
+        center_window(self, master, self._win_w, self._win_h)
 
     def _row(self, parent, s, label, shown, target):
         line = tk.Frame(parent, bg=THEME["card"])
@@ -2874,7 +2873,7 @@ class HistoryWindow(tk.Toplevel):
         super().__init__(master)
         self.title("打印历史")
         self.configure(bg=THEME["bg"])
-        self.geometry("%dx%d" % (int(1020 * s), int(520 * s)))
+        self._win_w, self._win_h = int(1020 * s), int(520 * s)
         self.s = s
         self._all = list(records or [])
         self._filter = None
@@ -2924,6 +2923,7 @@ class HistoryWindow(tk.Toplevel):
 
         self.refresh(records)
         apply_dark_titlebar(self)
+        center_window(self, master, self._win_w, self._win_h)
 
     def _rebuild_menu(self):
         labels = {}

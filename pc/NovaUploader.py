@@ -53,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.5"
+APP_VERSION = "0.8.6"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -2150,6 +2150,7 @@ class App(tk.Tk):
         idx = next((i for i, p in enumerate(self.cfg["printers"]) if p["ip"] == last), 0)
         self._select_index(idx, save=False)
         self.after(100, self._pump)
+        self.after(1500, self._backfill_slices)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.update_idletasks()
         self._dark_titlebar()
@@ -3441,6 +3442,49 @@ class App(tk.Tk):
             }
             params.update(_cws_timing(params))
             cache_slice(name, 0, params)
+        except Exception:
+            pass
+
+    def _backfill_slices(self, limit=24):
+        """用已有打印历史补齐老记录：成功过的文件补机型，本地在的补 MD5。
+
+        功能是后加的，之前打成功的任务没有留机型，启动时对一遍历史就能补上。
+        """
+        try:
+            by_sn = {}
+            for p in self.cfg["printers"]:
+                sn = p.get("sn") or ""
+                if sn:
+                    by_sn[sn] = p.get("model") or ""
+            data = load_slices()
+            changed = 0
+            for rec in (self.history or {}).values():
+                if (rec.get("status") or "") != "Completed":
+                    continue
+                name = rec.get("name")
+                if not name:
+                    continue
+                entry = dict(data.get(name) or {})
+                before = (entry.get("machine_ok"), entry.get("md5"))
+                model = by_sn.get(rec.get("sn") or "") or ""
+                if model and not entry.get("machine_ok"):
+                    entry["machine_ok"] = model
+                if not entry.get("md5") and changed < limit:
+                    local = self._find_local_copy(name)
+                    if local:
+                        try:
+                            entry["md5"] = file_md5(local)
+                            entry["params"] = entry.get("params") or parse_cws(local)
+                            entry.setdefault("size", os.path.getsize(local))
+                        except Exception:
+                            pass
+                if (entry.get("machine_ok"), entry.get("md5")) != before:
+                    entry["saved"] = int(time.time())
+                    data[name] = entry
+                    changed += 1
+            if changed:
+                save_slices(data)
+                self._log("已按打印历史补齐 %d 条切片记录" % changed)
         except Exception:
             pass
 

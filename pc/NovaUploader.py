@@ -53,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.6"
+APP_VERSION = "0.8.7"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -2678,9 +2678,27 @@ class App(tk.Tk):
                 best_secs = int(rec.get("elapsed_ms") or 0) // 1000
         return best_secs, count
 
+    def _md5_worker(self, items):
+        """入队后逐个算 MD5：算完记日志并写进缓存。"""
+        for item in list(items):
+            try:
+                src = item.get("path")
+                name = item.get("name")
+                if not src or not os.path.exists(src) or item.get("md5"):
+                    continue
+                digest = file_md5(src)
+                item["md5"] = digest
+                cache_slice(name, os.path.getsize(src), md5=digest)
+                self.events.put(("log", "MD5 %s  %s" % (digest, name)))
+            except Exception as exc:
+                self.events.put(("log", "计算 %s 的 MD5 失败：%s"
+                                 % (item.get("name"), exc)))
+
     def _hash_before_upload(self, idx, item):
         """上传前先算 MD5 并存档：以后同名文件换了内容也能认得出来。"""
         try:
+            if item.get("md5"):
+                return
             src = item.get("path")
             if not src or not os.path.exists(src):
                 return
@@ -2927,15 +2945,22 @@ class App(tk.Tk):
         save_config(self.cfg)
         known = {item["path"] for item in self.queue_files}
         added = 0
+        fresh = []
         for path in paths:
             if path in known:
                 continue
-            self.queue_files.append({"path": path, "name": os.path.basename(path),
-                                     "size": os.path.getsize(path), "state": "等待",
-                                     "done": False})
+            item = {"path": path, "name": os.path.basename(path),
+                    "size": os.path.getsize(path), "state": "等待",
+                    "done": False}
+            self.queue_files.append(item)
+            fresh.append(item)
             added += 1
         self._render_queue()
         self._log("已加入队列 %d 个文件。" % added)
+        if fresh:
+            # 入队就把哈希算好，不必等到点上传；放后台线程，别卡住界面
+            threading.Thread(target=self._md5_worker, args=(fresh,),
+                             daemon=True).start()
 
     def _render_queue(self):
         self.tree_queue.delete(*self.tree_queue.get_children())

@@ -53,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.4"
+APP_VERSION = "0.8.5"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -1112,6 +1112,11 @@ _I18N = {
         "剩余": "Left",
         "层": "layers",
         "IP": "IP",
+        "数值取自切片文件头部，用时取自本机打印记录": "Read from the slice file header; time comes from this machine's print history",
+
+        "实际用时": "Actual time",
+        "%s（已成功 %d 次）": "%s (%d successful prints)",
+
         "文件 MD5": "File MD5",
         "已验证机型": "Verified on",
         "%s（打印成功过）": "%s (printed successfully)",
@@ -1277,6 +1282,9 @@ _I18N = {
         "剩余": "残り",
         "层": "レイヤー",
         "IP": "IP",
+        "数值取自切片文件头部，用时取自本机打印记录": "数値はスライスファイル先頭から、時間は本機の印刷履歴から",
+        "实际用时": "実績時間",
+        "%s（已成功 %d 次）": "%s（成功 %d 回）",
         "文件 MD5": "ファイル MD5",
         "已验证机型": "実績機種",
         "%s（打印成功过）": "%s（印刷成功済み）",
@@ -2652,6 +2660,23 @@ class App(tk.Tk):
         self._render_printers()
         self._select_index(0)
 
+    def _actual_usage(self, name):
+        """最近一次成功打印的用时（秒）和成功次数；没打过就返回 (0, 0)。"""
+        if not name:
+            return 0, 0
+        best_end, best_secs, count = -1, 0, 0
+        for rec in (self.history or {}).values():
+            if (rec.get("name") or "") != name:
+                continue
+            if (rec.get("status") or "") != "Completed":
+                continue
+            count += 1
+            end = rec.get("end") or rec.get("begin") or 0
+            if end > best_end:
+                best_end = end
+                best_secs = int(rec.get("elapsed_ms") or 0) // 1000
+        return best_secs, count
+
     def _hash_before_upload(self, idx, item):
         """上传前先算 MD5 并存档：以后同名文件换了内容也能认得出来。"""
         try:
@@ -2696,6 +2721,10 @@ class App(tk.Tk):
             return
         name = self.tree_files.item(sel[0], "values")[0]
         info = self._params_for(name, getattr(self, "_file_sizes", {}).get(name, 0))
+        if info:
+            info = dict(info)
+            secs, cnt = self._actual_usage(name)
+            info["actual_s"], info["prints"] = secs, cnt
         if not info:
             messagebox.showinfo(
                 t("本地找不到文件"),
@@ -2733,12 +2762,16 @@ class App(tk.Tk):
         idx = self.tree_queue.index(sel[0])
         if idx < 0 or idx >= len(self.queue_files):
             return
-        path = (self.queue_files[idx] or {}).get("path")
+        item = self.queue_files[idx] or {}
+        path = item.get("path")
         if not path or not os.path.exists(path):
             messagebox.showinfo(t("提示"), t("本地文件不在了，可能已被移动或删除"),
                                 parent=self)
             return
-        CwsInfoWindow(self, self.s, parse_cws(path))
+        info = parse_cws(path)
+        secs, cnt = self._actual_usage(item.get("name"))
+        info["actual_s"], info["prints"] = secs, cnt
+        CwsInfoWindow(self, self.s, info)
 
     def _rename_current(self):
         self._rename_printer(self.current_index)
@@ -3638,7 +3671,10 @@ class CwsInfoWindow(tk.Toplevel):
             tk.Label(box, text=t("解析失败：%s") % info["error"], bg=THEME["card"],
                      fg=THEME["err"], font=(FONT, 9), anchor="w").pack(
                 fill="x", padx=int(16 * s), pady=(int(8 * s), 0))
-        tk.Label(box, text=t("数值取自切片文件头部，用时按层参数推算"),
+        note = (t("数值取自切片文件头部，用时取自本机打印记录")
+                if info.get("actual_s") else
+                t("数值取自切片文件头部，用时按层参数推算"))
+        tk.Label(box, text=note,
                  bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 8), anchor="w").pack(
             fill="x", padx=int(16 * s), pady=(int(10 * s), int(12 * s)))
 
@@ -3691,7 +3727,10 @@ class CwsInfoWindow(tk.Toplevel):
         if g("plat_x"):
             rows.append((t("成型平台"), "%g × %g × %g mm"
                          % (g("plat_x"), g("plat_y") or 0, g("plat_z") or 0)))
-        if g("total_s"):
+        if g("actual_s"):
+            rows.append((t("实际用时"), t("%s（已成功 %d 次）")
+                         % (fmt_duration(g("actual_s")), int(g("prints") or 1))))
+        elif g("total_s"):
             rows.append((t("预估用时"), t("约 %s") % fmt_duration(g("total_s"))))
         cached = (load_slices().get(str(info.get("file") or "")) or {})
         if cached.get("md5"):

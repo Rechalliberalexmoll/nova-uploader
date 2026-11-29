@@ -6,6 +6,7 @@
 """
 
 import base64
+import hashlib
 import http.client
 import json
 import os
@@ -52,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.3"
+APP_VERSION = "0.8.4"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -940,14 +941,34 @@ def save_slices(data):
         os.replace(tmp, SLICES_PATH)
 
 
-def cache_slice(name, size, params):
-    """按文件名缓存切片参数，带文件大小用于核对是不是同一个文件。"""
-    if not name or not params or params.get("error"):
+def file_md5(path, chunk=1 << 20):
+    """分块算 MD5，几十兆的切片文件也不会一次读进内存。"""
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def cache_slice(name, size=0, params=None, md5=None, machine_ok=None):
+    """按文件名缓存，多次写入只更新传入的字段，不覆盖已有的哈希/机型。"""
+    if not name:
         return
     try:
         data = load_slices()
-        data[str(name)] = {"size": int(size or 0), "saved": int(time.time()),
-                           "params": params}
+        rec = dict(data.get(str(name)) or {})
+        if size:
+            rec["size"] = int(size)
+        if params and not params.get("error"):
+            rec["params"] = params
+        if md5:
+            rec["md5"] = md5
+        if machine_ok:
+            rec["machine_ok"] = machine_ok
+        if not rec.get("params") and not rec.get("md5"):
+            return
+        rec["saved"] = int(time.time())
+        data[str(name)] = rec
         if len(data) > SLICES_LIMIT:
             old = sorted(data.items(), key=lambda kv: (kv[1] or {}).get("saved") or 0)
             for key, _ in old[:len(data) - SLICES_LIMIT]:
@@ -1091,6 +1112,10 @@ _I18N = {
         "剩余": "Left",
         "层": "layers",
         "IP": "IP",
+        "文件 MD5": "File MD5",
+        "已验证机型": "Verified on",
+        "%s（打印成功过）": "%s (printed successfully)",
+
         "查看参数": "Parameters",
         "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "Read slice parameters from a local .cws of the same name\\nOne file at a time",
         "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl-click to multi-select, Shift-click for a range\\nStarting a print accepts only one file",
@@ -1252,6 +1277,9 @@ _I18N = {
         "剩余": "残り",
         "层": "レイヤー",
         "IP": "IP",
+        "文件 MD5": "ファイル MD5",
+        "已验证机型": "実績機種",
+        "%s（打印成功过）": "%s（印刷成功済み）",
         "查看参数": "設定を見る",
         "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "同じ名前のローカル .cws からスライス設定を読みます\\n一度に1ファイルのみ",
         "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl で複数選択、Shift で範囲選択\\n印刷開始は1ファイルのみ",
@@ -2624,6 +2652,19 @@ class App(tk.Tk):
         self._render_printers()
         self._select_index(0)
 
+    def _hash_before_upload(self, idx, item):
+        """上传前先算 MD5 并存档：以后同名文件换了内容也能认得出来。"""
+        try:
+            src = item.get("path")
+            if not src or not os.path.exists(src):
+                return
+            digest = file_md5(src)
+            item["md5"] = digest
+            cache_slice(item["name"], os.path.getsize(src), md5=digest)
+            self.events.put(("log", "MD5 %s  %s" % (digest, item["name"])))
+        except Exception as exc:
+            self.events.put(("log", "计算 %s 的 MD5 失败：%s" % (item.get("name"), exc)))
+
     def _find_local_copy(self, name):
         """在本地找同名切片文件：先看上次用的目录，再扫上传队列里的路径。"""
         dirs = []
@@ -2674,7 +2715,8 @@ class App(tk.Tk):
                 got = int(shown_size or 0)
             except (TypeError, ValueError):
                 want, got = 0, 0
-            if not want or not got or want == got:
+            complete = all(params.get(k) for k in ("machine", "thickness", "slices"))
+            if complete and (not want or not got or want == got):
                 return params
         path = self._find_local_copy(name)
         if not path:
@@ -2900,6 +2942,7 @@ class App(tk.Tk):
         for n, idx in enumerate(indices):
             item = self.queue_files[idx]
             base = "[%d/%d] %s" % (n + 1, len(indices), item["name"])
+            self._hash_before_upload(idx, item)
             self.events.put(("set_state", (idx, "上传中…")))
             seen = [-1]
 
@@ -3329,6 +3372,8 @@ class App(tk.Tk):
                    if rec.get("elapsed_ms") else "")
         msg = cn + ("，用时 " + elapsed if elapsed else "")
         self._log("打印%s：%s" % (cn, name))
+        if ok:
+            self._mark_machine_ok(rec.get("name"))
         if not self._notify_on:
             return
         try:
@@ -3363,6 +3408,26 @@ class App(tk.Tk):
             }
             params.update(_cws_timing(params))
             cache_slice(name, 0, params)
+        except Exception:
+            pass
+
+    def _mark_machine_ok(self, job_name):
+        """任务在这台机器上真打成功过，就把机型记到该文件名下。"""
+        try:
+            if not job_name or self.current_index < 0:
+                return
+            entry = self.cfg["printers"][self.current_index]
+            model = entry.get("model") or ""
+            if not model:
+                shown = self.info_val["model"].cget("text")
+                model = shown if shown and shown != "—" else ""
+            if not model:
+                return
+            rec = load_slices().get(str(job_name)) or {}
+            if rec.get("machine_ok") == model:
+                return
+            cache_slice(job_name, 0, machine_ok=model)
+            self._log("已记录 %s 在 %s 上打印成功" % (job_name, model))
         except Exception:
             pass
 
@@ -3628,6 +3693,11 @@ class CwsInfoWindow(tk.Toplevel):
                          % (g("plat_x"), g("plat_y") or 0, g("plat_z") or 0)))
         if g("total_s"):
             rows.append((t("预估用时"), t("约 %s") % fmt_duration(g("total_s"))))
+        cached = (load_slices().get(str(info.get("file") or "")) or {})
+        if cached.get("md5"):
+            rows.append((t("文件 MD5"), cached["md5"]))
+        if cached.get("machine_ok"):
+            rows.append((t("已验证机型"), t("%s（打印成功过）") % cached["machine_ok"]))
         return rows
 
 
@@ -3740,9 +3810,11 @@ class HistoryWindow(tk.Toplevel):
                                   font=(FONT, 9))
         self.lbl_count.pack(side="right")
 
-        cols = (("end", "结束时间", 140), ("printer", "打印机", 150),
-                ("name", "任务名", 250), ("status", "状态", 80),
-                ("slices", "层数", 60), ("elapsed", "用时", 100), ("avg", "平均层时", 90))
+        cols = (("end", t("结束时间"), 132), ("printer", t("打印机"), 140),
+                ("name", t("任务名"), 226), ("md5", "MD5", 96),
+                ("status", t("状态"), 74),
+                ("slices", t("层数"), 56), ("elapsed", t("用时"), 96),
+                ("avg", t("平均层时"), 88))
         wrap = tk.Frame(self, bg=THEME["bg"])
         wrap.pack(fill="both", expand=True, padx=int(10 * s))
         self.tree = ttk.Treeview(wrap, columns=[c[0] for c in cols], show="headings",
@@ -3766,6 +3838,17 @@ class HistoryWindow(tk.Toplevel):
         self.refresh(records)
         apply_dark_titlebar(self)
         center_window(self, master, self._win_w, self._win_h)
+
+    def _md5_of(self, job_name):
+        """历史里的任务名 → 缓存里的 MD5，供表格显示。"""
+        if not job_name:
+            return ""
+        if not hasattr(self, "_md5_cache"):
+            self._md5_cache = {}
+            for key, rec in (load_slices() or {}).items():
+                if rec.get("md5"):
+                    self._md5_cache[key] = rec["md5"]
+        return self._md5_cache.get(str(job_name), "")
 
     def _rebuild_menu(self):
         labels = {}
@@ -3817,6 +3900,7 @@ class HistoryWindow(tk.Toplevel):
                 end_txt,
                 r.get("pname") or (r.get("sn") or "未标注"),
                 r.get("name") or "\u2014",
+                (self._md5_of(r.get("name")) or "\u2014")[:12],
                 STATUS_CN.get(raw, raw or "\u2014"),
                 r.get("slices") or 0,
                 fmt_duration(elapsed / 1000.0) if elapsed else "\u2014",

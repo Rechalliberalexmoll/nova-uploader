@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import zipfile
 from tkinter import filedialog, font as tkfont, ttk
 from urllib.parse import quote
 
@@ -50,7 +51,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.8.1"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -792,6 +793,131 @@ def fmt_params(thickness, layer_ms, bottom_ms, bottom_num, lift_d, lift_s, cur_m
     return "  ·  ".join(parts)
 
 
+_CWS_FIELDS = {
+    "Layer Thickness": "thickness",
+    "Layer Time": "layer_ms",
+    "Bottom Layers Time": "bottom_ms",
+    "Number of Bottom Layers": "bottom_num",
+    "transitionLayerCount": "transition",
+    "lightOffTime": "lightoff_ms",
+    "bottomLightOffTime": "bottom_lightoff_ms",
+    "Lift Distance": "lift",
+    "Bottom Lift Distance": "bottom_lift",
+    "normalLayerDropSpeed": "lift_speed",
+    "bottomLayerDropSpeed": "bottom_speed",
+    "Number of Slices": "slices",
+    "volume": "volume",
+    "weight": "weight",
+    "price": "price",
+    "resin": "resin",
+    "machineName": "machine",
+    "X Resolution": "res_x",
+    "Y Resolution": "res_y",
+    "Pix per mm X": "px_per_mm",
+    "Platform X Size": "plat_x",
+    "Platform Y Size": "plat_y",
+    "Platform Z Size": "plat_z",
+    "Flip X": "flip_x",
+    "Flip Y": "flip_y",
+}
+
+
+def _num(s):
+    try:
+        return float(str(s).split()[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def parse_cws(path):
+    """读取 .cws（ZIP 里的 chitubox.gcode）头部参数，只读前 12KB，秒开。
+
+    每层的曝光与熄灯只有 gcode 正文里才有，这里按头部的层参数推算总时长，
+    与固件切出来的时间基本一致（抬升往返按 mm/min 折算）。
+    """
+    info = {"file": os.path.basename(str(path))}
+    try:
+        with zipfile.ZipFile(path) as z:
+            name = next((n for n in z.namelist() if n.lower().endswith(".gcode")), None)
+            if not name:
+                info["error"] = "压缩包里没有 gcode"
+                return info
+            with z.open(name) as f:
+                head = f.read(16384).decode("utf-8", "replace")
+    except Exception as exc:
+        info["error"] = str(exc)
+        return info
+
+    raw = {}
+    creator = ""
+    for line in head.splitlines()[:100]:
+        if line.startswith("; create by"):
+            creator = line[1:].strip()
+        mt = re.match(r";\s*\(?\s*(.+?)\s*=\s*([^)]*?)\s*\)?\s*$", line)
+        if mt:
+            raw[mt.group(1).strip()] = mt.group(2).strip()
+    info["creator"] = creator
+    for key, field in _CWS_FIELDS.items():
+        if key in raw:
+            info[field] = raw[key]
+    for field in ("thickness", "layer_ms", "bottom_ms", "bottom_num", "transition",
+                  "lightoff_ms", "bottom_lightoff_ms", "lift", "bottom_lift",
+                  "lift_speed", "bottom_speed", "slices", "volume", "weight",
+                  "price", "res_x", "res_y", "px_per_mm", "plat_x", "plat_y", "plat_z"):
+        if field in info:
+            info[field] = _num(info[field])
+
+    info.update(_cws_timing(info))
+    return info
+
+
+def _cws_timing(info):
+    """按层参数推算各段用时与总时长。"""
+    out = {}
+    total = int(info.get("slices") or 0)
+    bottom_num = int(info.get("bottom_num") or 0)
+    trans = int(info.get("transition") or 0)
+    bottom_ms = info.get("bottom_ms") or 0
+    layer_ms = info.get("layer_ms") or 0
+    if total <= 0 or not layer_ms:
+        return out
+
+    lightoff = info.get("lightoff_ms") or 0
+    bottom_lightoff = info.get("bottom_lightoff_ms") or lightoff
+    lift = info.get("lift") or 0
+    bottom_lift = info.get("bottom_lift") or lift
+    speed = info.get("lift_speed") or 0
+    bottom_speed = info.get("bottom_speed") or speed
+    thick = info.get("thickness") or 0
+
+    def move_sec(dist, spd):
+        if not spd:
+            return 0.0
+        # F 值单位是 mm/min，往返 = 抬升 + 回落（回落少走一层厚度）
+        return (dist + max(0.0, dist - thick)) / spd * 60.0
+
+    normal_sec = (layer_ms + lightoff) / 1000.0 + move_sec(lift, speed)
+    bottom_sec = (bottom_ms + bottom_lightoff) / 1000.0 + move_sec(bottom_lift, bottom_speed)
+
+    trans_secs = []
+    for k in range(1, trans + 1):
+        exp = bottom_ms - (bottom_ms - layer_ms) * k / float(trans + 1)
+        trans_secs.append((exp + lightoff) / 1000.0 + move_sec(lift, speed))
+
+    bottom_real = min(bottom_num, total)
+    trans_real = min(trans, max(0, total - bottom_real))
+    normal_real = max(0, total - bottom_real - trans_real)
+
+    out["bottom_real"] = bottom_real
+    out["trans_real"] = trans_real
+    out["normal_real"] = normal_real
+    out["trans_first_s"] = (trans_secs[0] if trans_secs else None)
+    out["trans_last_s"] = (trans_secs[-1] if trans_secs else None)
+    out["total_s"] = int(bottom_real * bottom_sec + sum(trans_secs[:trans_real])
+                         + normal_real * normal_sec)
+    return out
+
+
 def fmt_ts(ms):
     """毫秒时间戳 → 本地时间字符串；0 或非法值返回空串。"""
     try:
@@ -926,6 +1052,29 @@ _I18N = {
         "剩余": "Left",
         "层": "layers",
         "IP": "IP",
+        "切片参数": "Slice parameters",
+        "机型": "Machine",
+        "切片软件": "Slicer",
+        "层高": "Layer height",
+        "层数": "Layers",
+        "%d 层（底层 %d / 过渡 %d / 正常 %d）": "%d (bottom %d / transition %d / normal %d)",
+        "正常层曝光": "Normal exposure",
+        "底层曝光": "Bottom exposure",
+        "过渡层曝光": "Transition exposure",
+        "逐层递减": "decreasing",
+        "熄灯等待": "Light off",
+        "抬升": "Lift",
+        "正常": "normal",
+        "底层": "bottom",
+        "树脂用量": "Resin",
+        "分辨率": "Resolution",
+        "成型平台": "Build plate",
+        "预估用时": "Estimated time",
+        "约 %s": "about %s",
+        "解析失败：%s": "Parse failed: %s",
+        "数值取自切片文件头部，用时按层参数推算": "Read from the slice file header; time is estimated from layer settings",
+        "本地文件不在了，可能已被移动或删除": "Local file is missing (moved or deleted)",
+
         "当前曝光 %.1fs%s": "露光 %.1fs%s",
         "（底层）": "（下層）",
         "层高 %gmm": "layer %gmm",
@@ -1055,6 +1204,28 @@ _I18N = {
         "剩余": "残り",
         "层": "レイヤー",
         "IP": "IP",
+        "切片参数": "スライス設定",
+        "机型": "機種",
+        "切片软件": "スライサー",
+        "层高": "レイヤー高",
+        "层数": "レイヤー数",
+        "%d 层（底层 %d / 过渡 %d / 正常 %d）": "%d 層（下層 %d / 移行 %d / 通常 %d）",
+        "正常层曝光": "通常露光",
+        "底层曝光": "下層露光",
+        "过渡层曝光": "移行層露光",
+        "逐层递减": "段階的に減少",
+        "熄灯等待": "消灯待ち",
+        "抬升": "リフト",
+        "正常": "通常",
+        "底层": "下層",
+        "树脂用量": "樹脂量",
+        "分辨率": "解像度",
+        "成型平台": "造形プレート",
+        "预估用时": "推定時間",
+        "约 %s": "約 %s",
+        "解析失败：%s": "解析失敗：%s",
+        "数值取自切片文件头部，用时按层参数推算": "数値はスライスファイル先頭から取得、時間はレイヤー設定から概算",
+        "本地文件不在了，可能已被移动或删除": "ローカルファイルが見つかりません（移動または削除）",
         "打印完成": "印刷完了",
         "打印中断": "印刷中断",
         "打印中，不能起印": "印刷中は開始できません",
@@ -2127,6 +2298,7 @@ class App(tk.Tk):
         self.tree_queue = self._make_tree(
             card.body, (("file", t("文件"), 140, True), ("size", t("大小"), 62, False),
                         ("state", t("状态"), 100, False)), height=4)
+        self.tree_queue.bind("<Double-Button-1>", self._show_cws_info)
 
     def _build_info_card(self, card):
         """两列 grid：左列标签按实际文字宽度，右列数值，避免固定 width 把冒号截掉。"""
@@ -2328,6 +2500,20 @@ class App(tk.Tk):
         self._log("已移除打印机 %s" % entry["ip"])
         self._render_printers()
         self._select_index(0)
+
+    def _show_cws_info(self, _e=None):
+        sel = self.tree_queue.selection()
+        if not sel:
+            return
+        idx = self.tree_queue.index(sel[0])
+        if idx < 0 or idx >= len(self.queue_files):
+            return
+        path = (self.queue_files[idx] or {}).get("path")
+        if not path or not os.path.exists(path):
+            messagebox.showinfo(t("提示"), t("本地文件不在了，可能已被移动或删除"),
+                                parent=self)
+            return
+        CwsInfoWindow(self, self.s, parse_cws(path))
 
     def _rename_current(self):
         self._rename_printer(self.current_index)
@@ -3109,6 +3295,106 @@ class LogWindow(tk.Toplevel):
     def append(self, line):
         self.txt.insert("end", line + "\n")
         self.txt.see("end")
+
+
+class CwsInfoWindow(tk.Toplevel):
+    """切片参数：把 .cws 头部里的关键项摊开看，上传前确认用。"""
+
+    ROWS = ("machine", "creator", "thickness", "slices", "exposure", "bottom_exposure",
+            "transition", "lightoff", "lift", "resin_used", "resolution", "platform", "estimate")
+
+    def __init__(self, master, s, info):
+        super().__init__(master)
+        self.title(t("切片参数"))
+        self.configure(bg=THEME["bg"])
+        self.resizable(False, False)
+        self._win_w = int(468 * s)
+        try:
+            self.transient(master)
+            apply_dark_titlebar(self)
+        except Exception:
+            pass
+
+        pad = int(16 * s)
+        box = tk.Frame(self, bg=THEME["card"])
+        box.pack(fill="both", expand=True, padx=pad, pady=pad)
+        tk.Label(box, text=info.get("file") or "—", bg=THEME["card"], fg=THEME["text"],
+                 font=(FONT, 11, "bold"), anchor="w").pack(
+            fill="x", padx=int(16 * s), pady=(int(14 * s), int(8 * s)))
+
+        grid = tk.Frame(box, bg=THEME["card"])
+        grid.pack(fill="x", padx=int(16 * s))
+        grid.columnconfigure(1, weight=1)
+        rows = self._rows(info)
+        for i, (label, value) in enumerate(rows):
+            tk.Label(grid, text=label, bg=THEME["card"], fg=THEME["text_dim"],
+                     font=(FONT, 9), anchor="nw").grid(
+                row=i, column=0, sticky="nw", pady=int(3 * s))
+            tk.Label(grid, text=value, bg=THEME["card"], fg=THEME["text"],
+                     font=(FONT, 9), anchor="w", justify="left",
+                     wraplength=int(300 * s)).grid(
+                row=i, column=1, sticky="w", padx=(int(12 * s), 0), pady=int(3 * s))
+
+        if info.get("error"):
+            tk.Label(box, text=t("解析失败：%s") % info["error"], bg=THEME["card"],
+                     fg=THEME["err"], font=(FONT, 9), anchor="w").pack(
+                fill="x", padx=int(16 * s), pady=(int(8 * s), 0))
+        tk.Label(box, text=t("数值取自切片文件头部，用时按层参数推算"),
+                 bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 8), anchor="w").pack(
+            fill="x", padx=int(16 * s), pady=(int(10 * s), int(12 * s)))
+
+        self.update_idletasks()
+        self._win_h = self.winfo_reqheight()
+        center_window(self, master, self._win_w, self._win_h)
+
+    def _rows(self, info):
+        g = info.get
+        rows = []
+        rows.append((t("机型"), str(g("machine") or "—")))
+        creator = (g("creator") or "—").replace("create by ", "").strip()
+        mt = re.match(r"([^-]+?) -?\d", creator)
+        if mt and not g("error"):
+            creator = mt.group(1).strip()
+        rows.append((t("切片软件"), creator))
+        rows.append((t("层高"), ("%g mm" % g("thickness")) if g("thickness") else "—"))
+        if g("slices"):
+            rows.append((t("层数"), t("%d 层（底层 %d / 过渡 %d / 正常 %d）")
+                         % (int(g("slices")), int(g("bottom_real") or 0),
+                            int(g("trans_real") or 0), int(g("normal_real") or 0))))
+        if g("layer_ms"):
+            rows.append((t("正常层曝光"), "%.1f s" % (g("layer_ms") / 1000.0)))
+        if g("bottom_ms"):
+            rows.append((t("底层曝光"), "%.1f s × %d %s"
+                         % (g("bottom_ms") / 1000.0, int(g("bottom_real") or 0), t("层"))))
+        if g("trans_first_s"):
+            rows.append((t("过渡层曝光"), "%.1f s → %.1f s（%s）"
+                         % (g("trans_first_s"), g("trans_last_s") or g("trans_first_s"),
+                            t("逐层递减"))))
+        if g("lightoff_ms"):
+            rows.append((t("熄灯等待"), "%.1f s" % (g("lightoff_ms") / 1000.0)))
+        lift = []
+        if g("lift"):
+            lift.append("%s %g mm @ %g mm/min" % (t("正常"), g("lift"), g("lift_speed") or 0))
+        if g("bottom_lift"):
+            lift.append("%s %g mm @ %g mm/min" % (t("底层"), g("bottom_lift"), g("bottom_speed") or 0))
+        if lift:
+            rows.append((t("抬升"), "\n".join(lift)))
+        if g("volume") or g("weight"):
+            used = "%g ml ≈ %g g" % (g("volume") or 0, g("weight") or 0)
+            if g("resin"):
+                used += "（%s）" % g("resin")
+            rows.append((t("树脂用量"), used))
+        if g("res_x"):
+            res = "%d × %d" % (int(g("res_x")), int(g("res_y") or 0))
+            if g("px_per_mm"):
+                res += "（%g px/mm）" % g("px_per_mm")
+            rows.append((t("分辨率"), res))
+        if g("plat_x"):
+            rows.append((t("成型平台"), "%g × %g × %g mm"
+                         % (g("plat_x"), g("plat_y") or 0, g("plat_z") or 0)))
+        if g("total_s"):
+            rows.append((t("预估用时"), t("约 %s") % fmt_duration(g("total_s"))))
+        return rows
 
 
 class AboutWindow(tk.Toplevel):

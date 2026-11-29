@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-![version](https://img.shields.io/badge/version-0.8.0-blue)
+![version](https://img.shields.io/badge/version-0.8.1-blue)
 ![platform](https://img.shields.io/badge/platform-Windows-blue)
 ![python](https://img.shields.io/badge/python-3.9%2B-3776AB)
 ![license](https://img.shields.io/badge/license-MIT-green)
@@ -24,6 +24,7 @@ Nova3D 树脂 3D 打印机的第三方管理工具。直接调用打印机固件
 - **网络设置**：扫描 WiFi 列表并按信号强度排序、连接、查看有线网卡状态。打印机无线出问题、改走网线直连时用得上
 - **多打印机**：按序列号（而非 IP）区分，换 WiFi 或 DHCP 换地址后记录不会错乱
 - **完成通知**：打印结束弹出桌面浮窗并播放提示音，成功与取消/停止用不同颜色区分，可在状态栏关闭
+- **切片参数预览**：双击上传队列里的文件，直接读 `.cws` 头部，列出层高、正常/底层/过渡层曝光、抬升、树脂用量、分辨率与成型平台，并按层参数推算总用时，上传前就能确认参数是否对上
 - **自动修 Winsock**：选完文件立刻重新调用 `WSAStartup`，网络层另有 `10093` 检测重试兜底——这是本项目存在的原因
 - **界面**：深色卡片式布局，配色取自 NovaMaker 原版（页面 `#323232`、卡片 `#464646`、强调蓝 `#0097E0`），圆角进度条与按钮均为自绘
 

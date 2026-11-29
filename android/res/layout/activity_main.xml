@@ -404,6 +404,6 @@
             android:layout_marginBottom="8dp"
             android:gravity="center"
             android:textSize="11sp"
-            android:text="v0.7.0" />
+            android:text="v0.7.1" />
     </LinearLayout>
 </ScrollView>

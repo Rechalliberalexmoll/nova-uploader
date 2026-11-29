@@ -49,7 +49,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.7.1"
 
 # NovaMaker 的图标（64x64 PNG，内嵌以免打包后还要带外部文件）
 ICON_PNG_B64 = (
@@ -2173,11 +2173,19 @@ class App(tk.Tk):
     # ---------------- 日志 ----------------
     def _log(self, msg, status=None):
         """msg 进日志窗口（保留原文），status 只进状态栏（自动截断）。"""
+        # 接口返回的 JSON 挪到下一行：状态栏只显示前面那句，细节点进日志窗口看
+        brace = msg.find("{")
+        if brace > 0:
+            head = msg[:brace].rstrip()
+            if head:
+                msg = head + "\n" + msg[brace:]
         line = "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
         self.log_lines.append(line)
         if len(self.log_lines) > 2000:
             del self.log_lines[:500]
         text = msg if status is None else status
+        if "\n" in text:
+            text = text.split("\n", 1)[0]
         shown = text if len(text) <= 56 else text[:55] + "…"
         self.lbl_status.configure(text=shown)
         if self.log_win and self.log_win.winfo_exists():

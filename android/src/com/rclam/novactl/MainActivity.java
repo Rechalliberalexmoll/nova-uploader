@@ -50,14 +50,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.7.0";
+    private static final String APP_VERSION = "0.7.1";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
+    /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
+    private static final int POLL_SLOW_MS = 10000;
     private static final int TIMEOUT_MS = 5000;
+    /** 文件列表变化少，不必每轮都拉。 */
+    private static final long FILE_LIST_MS = 30000;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final AtomicBoolean busy = new AtomicBoolean(false);
     private volatile boolean running = true;
+    private int pollGap = POLL_MS;
+    private int failStreak = 0;
+    private String lastDev = "—";
+    private boolean needPrinterInfo = true;
+    private long lastFileAt = 0;
 
     private String ip = "";
     private boolean printing = false;
@@ -293,6 +302,23 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        pollGap = POLL_MS;
+        ui.removeCallbacks(pollTick);
+        ui.post(pollTick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // 后台时不值得 3 秒一次，降到 10 秒省电也省打印机的连接数
+        pollGap = POLL_SLOW_MS;
+        ui.removeCallbacks(pollTick);
+        ui.postDelayed(pollTick, pollGap);
+    }
+
+    @Override
     protected void onDestroy() {
         running = false;
         ui.removeCallbacks(pollTick);
@@ -457,7 +483,9 @@ public class MainActivity extends Activity {
             if (ip.length() > 0 && busy.compareAndSet(false, true)) {
                 new Thread(ioTask).start();
             }
-            ui.postDelayed(this, POLL_MS);
+            // 先清掉排队中的自身，避免动作后 post(pollTick) 造成轮询越跑越密
+            ui.removeCallbacks(this);
+            ui.postDelayed(this, failStreak >= 3 ? POLL_SLOW_MS : pollGap);
         }
     };
 
@@ -467,11 +495,22 @@ public class MainActivity extends Activity {
             Ui tmp;
             try {
                 tmp = fetchUi();
+                failStreak = 0;
             } catch (Exception e) {
+                failStreak++;
                 tmp = new Ui();
-                tmp.conn = "连接失败：" + shortErr(e);
+                tmp.conn = "连接失败：" + humanErr(e);
                 tmp.connColor = colorOf(R.color.err);
                 tmp.dev = ip.isEmpty() ? "请先填写打印机 IP" : ip;
+                // 连接断了不要清空打印状态，否则按钮会在打印中解锁
+                tmp.printing = printing;
+                tmp.paused = paused;
+                tmp.jobId = jobId;
+                tmp.pill = "未连接";
+                tmp.pillColor = colorOf(R.color.err);
+                tmp.job = lastDev;
+                tmp.files = null;
+                tmp.fileSig = lastFileSig;
             } finally {
                 busy.set(false);
             }
@@ -506,12 +545,19 @@ public class MainActivity extends Activity {
 
     private Ui fetchUi() throws Exception {
         Ui u = new Ui();
-        String pinfo = safeGet(base() + "/setting/printerInfo");
-        String jobsRaw = get(base() + "/job/list");
+        // 型号与序列号不会变，拉到一次就不再每轮请求，减轻打印机负担
+        if (needPrinterInfo) {
+            String pinfo = safeGet(base() + "/setting/printerInfo");
+            if (pinfo.length() > 0) {
+                lastDev = prettyDev(pinfo);
+                needPrinterInfo = false;
+            }
+        }
+        String jobsRaw = getRetry(base() + "/job/list");
 
         u.conn = "已连接";
         u.connColor = colorOf(R.color.ok);
-        u.dev = prettyDev(pinfo);
+        u.dev = lastDev;
 
         JSONArray arr = new JSONArray(jobsRaw);
         JSONObject active = null;
@@ -561,22 +607,28 @@ public class MainActivity extends Activity {
         }
         u.history = historyText(arr);
 
-        // 文件列表
-        try {
-            String fl = get(base() + "/file/list");
-            JSONArray fa = new JSONArray(fl);
-            StringBuilder sig = new StringBuilder();
-            for (int i = 0; i < fa.length(); i++) {
-                JSONObject o = fa.getJSONObject(i);
-                String name = o.optString("name", "");
-                String ext = o.optString("extension", "");
-                if (name.length() == 0) continue;
-                String full = ext.length() > 0 ? name + "." + ext : name;
-                u.files.add(full);
-                sig.append(full).append('|').append(o.optLong("size")).append(';');
+        // 文件列表：30 秒拉一次即可，起印/删除后会主动重置计时
+        long now = System.currentTimeMillis();
+        if (now - lastFileAt >= FILE_LIST_MS) {
+            lastFileAt = now;
+            try {
+                String fl = get(base() + "/file/list");
+                JSONArray fa = new JSONArray(fl);
+                StringBuilder sig = new StringBuilder();
+                for (int i = 0; i < fa.length(); i++) {
+                    JSONObject o = fa.getJSONObject(i);
+                    String name = o.optString("name", "");
+                    String ext = o.optString("extension", "");
+                    if (name.length() == 0) continue;
+                    String full = ext.length() > 0 ? name + "." + ext : name;
+                    u.files.add(full);
+                    sig.append(full).append('|').append(o.optLong("size")).append(';');
+                }
+                u.fileSig = sig.toString();
+            } catch (Exception ignored) {
+                u.fileSig = lastFileSig;
             }
-            u.fileSig = sig.toString();
-        } catch (Exception ignored) {
+        } else {
             u.fileSig = lastFileSig;
         }
         return u;
@@ -781,11 +833,34 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                // 打印机不支持并发，等轮询那一轮结束再发动作请求
+                long deadline = System.currentTimeMillis() + 15000;
+                while (!busy.compareAndSet(false, true)) {
+                    if (System.currentTimeMillis() > deadline) {
+                        final String late = label + " → 打印机忙，请稍后重试";
+                        addLog(late);
+                        ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                toast(late);
+                            }
+                        });
+                        return;
+                    }
+                    try {
+                        Thread.sleep(120);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
                 String msg;
                 try {
                     msg = get(url);
                 } catch (Exception e) {
-                    msg = "失败：" + shortErr(e);
+                    msg = "失败：" + humanErr(e);
+                } finally {
+                    busy.set(false);
                 }
                 final String shown = label + " → " + summarize(msg);
                 addLog(shown);
@@ -825,6 +900,43 @@ public class MainActivity extends Activity {
         } finally {
             c.disconnect();
         }
+    }
+
+    /** 打印机偶发拒绝新连接，给一次重试就能恢复。 */
+    private String getRetry(String url) throws Exception {
+        try {
+            return get(url);
+        } catch (Exception first) {
+            try {
+                Thread.sleep(400);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            return get(url);
+        }
+    }
+
+    /** 把 Socket 异常翻成人话，界面上不再出现 failed to connect to /x.x.x.x 这种原文。 */
+    private String humanErr(Exception e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
+        String cls = e.getClass().getSimpleName();
+        if (m.contains("ECONNREFUSED") || m.contains("Connection refused")) {
+            return "打印机拒绝连接，请确认地址正确、服务在线";
+        }
+        if (cls.contains("ConnectException") || m.contains("failed to connect")) {
+            return "连不上打印机，检查是否同一网络";
+        }
+        if (cls.contains("SocketTimeout") || m.contains("timed out") || m.contains("timeout")) {
+            return "打印机响应超时";
+        }
+        if (cls.contains("UnknownHost")) {
+            return "地址无法解析";
+        }
+        if (m.startsWith("HTTP ")) {
+            return "打印机返回 " + m.substring(5);
+        }
+        String s = m.length() > 30 ? m.substring(0, 30) : m;
+        return s.length() == 0 ? cls : s;
     }
 
     private String safeGet(String url) {

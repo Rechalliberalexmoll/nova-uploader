@@ -2,7 +2,7 @@
 
 **简体中文** | [English](README.en.md)
 
-![version](https://img.shields.io/badge/version-0.8.11-blue)
+![version](https://img.shields.io/badge/version-0.9.0-blue)
 ![platform](https://img.shields.io/badge/platform-Windows-blue)
 ![python](https://img.shields.io/badge/python-3.9%2B-3776AB)
 ![license](https://img.shields.io/badge/license-MIT-green)
@@ -131,7 +131,9 @@ exe 与 apk 均走 Release，不入库；`printers.json` / `history.json` 含打
 - **打印历史**：默认折叠，展开显示打印机上最近 10 条任务
 - **运行日志**：记录连接状态变化、开始/暂停/继续/结束、Z 轴与起印等动作结果，保留最近 300 条，可清空。只存内存不落盘
 - **打印完成通知**：任务结束时发系统通知，可随手关闭；安卓 13+ 会请求通知权限
+- **局域网扫描**：添加打印机时点「扫描局域网」，扫本网段 8081 端口，点结果即填入 IP 与型号。屏幕坏了、不知道 IP 时用这个
 - **中 / 英 / 日三语**：关于页「语言」里切换，选完即时重建界面
+- **打印历史**：存本机，掉电不丢，显示时间、状态、用时与任务名
 - **关于页**：版本、仓库地址（点击复制并尝试打开浏览器）、语言选择
 
 已在 Nova3D L3130-K40（固件 6.0.6）上实机验证：状态刷新、暂停/继续、停止、Z 轴四档升降与归位、从文件列表起印、运行日志、打印完成通知、三语切换均正常。

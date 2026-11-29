@@ -13,13 +13,16 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
 import tkinter as tk
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from tkinter import filedialog, font as tkfont, ttk
+import urllib.request
 from urllib.parse import quote
 
 try:
@@ -53,7 +56,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.11"
+APP_VERSION = "0.9.0"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -941,6 +944,124 @@ def save_slices(data):
         os.replace(tmp, SLICES_PATH)
 
 
+REPO_URL = "https://github.com/Rechalliberalexmoll/nova-uploader"
+LATEST_API = ("https://api.github.com/repos/Rechalliberalexmoll/"
+              "nova-uploader/releases/latest")
+
+LOG_PATH = os.path.join(DATA_DIR, "run.log")
+LOG_FILE_MAX = 2 * 1024 * 1024
+_LOG_LOCK = threading.Lock()
+
+
+def version_tuple(text):
+    try:
+        parts = str(text).strip().lstrip("vV").split(".")
+        return tuple(int(x) for x in parts[:3])
+    except (TypeError, ValueError):
+        return (0,)
+
+
+def local_subnet():
+    """/24 网段前缀，如 "192.168.1."；取不到就退回常见默认值。"""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+        finally:
+            s.close()
+        parts = ip.split(".")
+        if len(parts) == 4:
+            return ".".join(parts[:3]) + "."
+    except Exception:
+        pass
+    return "192.168.1."
+
+
+def scan_lan(prefix=None, timeout=0.45, workers=64):
+    """扫整个 /24 网段的 8081，返回 [(ip, 型号-序列号), ...]。
+
+    比 mDNS 可靠：打印机不响应组播也能找到，且不会把别的设备认成打印机。
+    """
+    prefix = prefix or local_subnet()
+
+    def probe(i):
+        ip = "%s%d" % (prefix, i)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            if sock.connect_ex((ip, DEFAULT_PORT)) != 0:
+                return None
+        except Exception:
+            return None
+        finally:
+            sock.close()
+        try:
+            req = urllib.request.Request(
+                "http://%s:%d/setting/printerInfo" % (ip, DEFAULT_PORT),
+                headers={"User-Agent": "NovaUploader"})
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                info = resp.read().decode("utf-8", "replace").strip()
+            return (ip, info)
+        except Exception:
+            return None
+
+    found = []
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for hit in ex.map(probe, range(1, 255)):
+                if hit:
+                    found.append(hit)
+    except Exception:
+        pass
+    return found
+
+
+def fetch_latest_release():
+    """查最新 Release，返回 (版本号, 页面地址)；网络不通就返回 None。"""
+    try:
+        req = urllib.request.Request(
+            LATEST_API, headers={"User-Agent": "NovaUploader",
+                                 "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        tag = str(data.get("tag_name") or "").strip()
+        if not tag:
+            return None
+        return tag.lstrip("vV"), (data.get("html_url") or REPO_URL)
+    except Exception:
+        return None
+
+
+def append_log_file(line):
+    """把一行日志追加到 run.log，超过 2MB 就滚动成 run.log.1。"""
+    try:
+        with _LOG_LOCK:
+            if os.path.exists(LOG_PATH) and os.path.getsize(LOG_PATH) > LOG_FILE_MAX:
+                old = LOG_PATH + ".1"
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
+                os.replace(LOG_PATH, old)
+            with open(LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def tail_log_file(limit=400):
+    """读上次运行留下的最后若干行，让日志窗口能看到历史。"""
+    try:
+        if not os.path.exists(LOG_PATH):
+            return []
+        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        return [x.rstrip("\n") for x in lines[-limit:]]
+    except Exception:
+        return []
+
+
 def file_md5(path, chunk=1 << 20):
     """分块算 MD5，几十兆的切片文件也不会一次读进内存。"""
     h = hashlib.md5()
@@ -1112,6 +1233,47 @@ _I18N = {
         "剩余": "Left",
         "层": "layers",
         "IP": "IP",
+        "打印机上的 %s 在本机找不到同名文件，也没有缓存过它的参数。\n\n": "%s has no local copy and no cached parameters.\n\n",
+        "NovaUploader v%s 已启动，数据目录：%s": "NovaUploader v%s started, data folder: %s",
+        "Z 轴移动 %+g mm，实际发送参数 %g": "Z moved %+g mm (sent as %g)",
+        "\n\n确定？": "\n\nContinue?",
+        "从列表移除 %s？\n（只影响本工具的列表）": "Remove %s from the list?\n(only affects this tool)",
+        "删除": "Delete",
+        "发现新版本 v%s（当前 v%s），可在关于页查看": "New version v%s available (you have v%s) — see About",
+        "将从打印机删除：\n\n": "Will delete from the printer:\n\n",
+        "已加入队列 %d 个文件。": "%d file(s) added to the queue.",
+        "已存在": "Already added",
+        "已把 printers.json 从程序目录迁移到用户目录": "Moved printers.json from the program folder to the user folder",
+        "已按打印历史补齐 %d 条切片记录": "Backfilled %d slice record(s) from print history",
+        "已移除打印机 %s": "Removed printer %s",
+        "已记录 %s 在 %s 上打印成功": "Recorded %s as printed on %s",
+        "已阻止": "Blocked",
+        "开启": "on",
+        "当前有操作在进行中，请稍候。": "Another operation is running, please wait.",
+        "当前没有正在打印的任务。": "No print job is running.",
+        "打印%s：%s": "Print %s: %s",
+        "打印历史已清空。": "Print history cleared.",
+        "打印完成通知已%s。": "Finish notifications %s.",
+        "打印机 %s 的显示名改为 %s": "Printer %s renamed to %s",
+        "打印机正在打印，请等待完成或先停止。": "The printer is printing; wait for it to finish or stop it first.",
+        "打印进行中，不能归位。": "Cannot home while printing.",
+        "打印进行中，不能移动 Z 轴。": "Cannot move Z while printing.",
+        "扫描到 %d 个 WiFi。": "Found %d Wi-Fi network(s).",
+        "查看参数一次只能选一个文件。\n\n": "Parameters can be shown for one file at a time.\n\n",
+        "正在上传中，请稍候。": "Uploading, please wait.",
+        "该 WiFi 加密，需要填密码。": "This Wi-Fi is encrypted; enter the password.",
+        "请先在列表里选中要删除的文件。": "Select the file(s) to delete first.",
+        "请先在文件列表中选中要打印的文件。": "Select a file to print first.",
+        "请先点\\u201c扫描\\u201d，再选择一个 WiFi。": "Click Scan first, then pick a network.",
+        "这个 IP 已经在列表里了。": "This IP is already in the list.",
+        "队列里没有待上传的文件，请先选择 .cws 文件。": "Queue is empty; choose .cws files first.",
+        "扫描局域网": "Scan network",
+        "扫描中…": "Scanning…",
+        "本网段没找到打印机": "No printer found on this subnet",
+        "点一下填入：": "Click one to fill in:",
+
+        "发现新版本 v%s，点此下载": "New version v%s available — click to download",
+
         "数值取自切片文件头部，用时取自本机打印记录": "Read from the slice file header; time comes from this machine's print history",
 
         "实际用时": "Actual time",
@@ -1124,9 +1286,9 @@ _I18N = {
         "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "Read slice parameters from a local .cws of the same name\\nOne file at a time",
         "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl-click to multi-select, Shift-click for a range\\nStarting a print accepts only one file",
         "只能选一个": "One file only",
-        "查看参数一次只能选一个文件。\\n\\n删除支持 Ctrl 多选和 Shift 连选，这里只认单选。": "Parameters can be shown for one file at a time.\\n\\nDelete supports Ctrl/Shift multi-select; this button does not.",
+        "查看参数一次只能选一个文件。\n\n删除支持 Ctrl 多选和 Shift 连选，这里只认单选。": "Parameters can be shown for one file at a time.\n\nDelete supports Ctrl/Shift multi-select; this button does not.",
         "本地找不到文件": "No local copy",
-        "打印机上的 %s 在本机找不到同名文件。\\n\\n参数只能从切片文件头部读，而打印机不提供下载，所以需要本机保留同名文件。": "%s has no local file of the same name.\\n\\nParameters come from the slice file header and the printer offers no download, so a local copy is required.",
+        "打印机上的 %s 在本机找不到同名文件。\n\n参数只能从切片文件头部读，而打印机不提供下载，所以需要本机保留同名文件。": "%s has no local file of the same name.\n\nParameters come from the slice file header and the printer offers no download, so a local copy is required.",
         "请先在文件列表中选中一个文件": "Select a file in the list first",
 
         "切片参数": "Slice parameters",
@@ -1281,6 +1443,45 @@ _I18N = {
         "剩余": "残り",
         "层": "レイヤー",
         "IP": "IP",
+        "打印机上的 %s 在本机找不到同名文件，也没有缓存过它的参数。\n\n": "%s の同名ファイルがローカルになく、設定もキャッシュされていません。\n\n",
+        "NovaUploader v%s 已启动，数据目录：%s": "NovaUploader v%s 起動、データフォルダ：%s",
+        "Z 轴移动 %+g mm，实际发送参数 %g": "Z 移動 %+g mm（送信値 %g）",
+        "\n\n确定？": "\n\nよろしいですか？",
+        "从列表移除 %s？\n（只影响本工具的列表）": "リストから %s を削除しますか？\n（本ツールのリストのみ）",
+        "删除": "削除",
+        "发现新版本 v%s（当前 v%s），可在关于页查看": "新しいバージョン v%s があります（現在 v%s）。情報ページを参照",
+        "将从打印机删除：\n\n": "プリンタから削除します：\n\n",
+        "已加入队列 %d 个文件。": "%d 件をキューに追加しました。",
+        "已存在": "登録済み",
+        "已把 printers.json 从程序目录迁移到用户目录": "printers.json をプログラムフォルダからユーザーフォルダへ移動しました",
+        "已按打印历史补齐 %d 条切片记录": "印刷履歴から %d 件のスライス記録を補完しました",
+        "已移除打印机 %s": "プリンタ %s を削除しました",
+        "已记录 %s 在 %s 上打印成功": "%s を %s での印刷成功として記録しました",
+        "已阻止": "ブロック",
+        "开启": "オン",
+        "当前有操作在进行中，请稍候。": "別の操作中です。お待ちください。",
+        "当前没有正在打印的任务。": "印刷中のジョブはありません。",
+        "打印%s：%s": "印刷 %s：%s",
+        "打印历史已清空。": "印刷履歴を消去しました。",
+        "打印完成通知已%s。": "印刷完了通知を%sにしました。",
+        "打印机 %s 的显示名改为 %s": "プリンタ %s の表示名を %s に変更",
+        "打印机正在打印，请等待完成或先停止。": "印刷中です。完了を待つか、先に中止してください。",
+        "打印进行中，不能归位。": "印刷中は原点復帰できません。",
+        "打印进行中，不能移动 Z 轴。": "印刷中は Z 軸を動かせません。",
+        "扫描到 %d 个 WiFi。": "%d 件の Wi-Fi を検出しました。",
+        "查看参数一次只能选一个文件。\n\n": "設定表示は一度に1ファイルのみです。\n\n",
+        "正在上传中，请稍候。": "アップロード中です。お待ちください。",
+        "该 WiFi 加密，需要填密码。": "この Wi-Fi は暗号化されています。パスワードを入力してください。",
+        "请先在列表里选中要删除的文件。": "先に削除するファイルを選択してください。",
+        "请先在文件列表中选中要打印的文件。": "先に印刷するファイルを選択してください。",
+        "请先点\\u201c扫描\\u201d，再选择一个 WiFi。": "先に「スキャン」を押して Wi-Fi を選択してください。",
+        "这个 IP 已经在列表里了。": "この IP は既にリストにあります。",
+        "队列里没有待上传的文件，请先选择 .cws 文件。": "キューが空です。先に .cws を選択してください。",
+        "扫描局域网": "LAN をスキャン",
+        "扫描中…": "スキャン中…",
+        "本网段没找到打印机": "このサブネットにプリンタが見つかりません",
+        "点一下填入：": "クリックで入力：",
+        "发现新版本 v%s，点此下载": "新しいバージョン v%s があります（クリックでダウンロード）",
         "数值取自切片文件头部，用时取自本机打印记录": "数値はスライスファイル先頭から、時間は本機の印刷履歴から",
         "实际用时": "実績時間",
         "%s（已成功 %d 次）": "%s（成功 %d 回）",
@@ -1290,9 +1491,9 @@ _I18N = {
         "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "同じ名前のローカル .cws からスライス設定を読みます\\n一度に1ファイルのみ",
         "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl で複数選択、Shift で範囲選択\\n印刷開始は1ファイルのみ",
         "只能选一个": "1ファイルのみ",
-        "查看参数一次只能选一个文件。\\n\\n删除支持 Ctrl 多选和 Shift 连选，这里只认单选。": "設定表示は一度に1ファイルのみです。\\n\\n削除は Ctrl/Shift の複数選択に対応しますが、こちらは単一のみです。",
+        "查看参数一次只能选一个文件。\n\n删除支持 Ctrl 多选和 Shift 连选，这里只认单选。": "設定表示は一度に1ファイルのみです。\n\n削除は Ctrl/Shift の複数選択に対応しますが、こちらは単一のみです。",
         "本地找不到文件": "ローカルに無し",
-        "打印机上的 %s 在本机找不到同名文件。\\n\\n参数只能从切片文件头部读，而打印机不提供下载，所以需要本机保留同名文件。": "%s と同じ名前のファイルがローカルにありません。\\n\\n設定はスライスファイル先頭から読み取る必要があり、プリンタはダウンロードを提供しないため、ローカルに保管が必要です。",
+        "打印机上的 %s 在本机找不到同名文件。\n\n参数只能从切片文件头部读，而打印机不提供下载，所以需要本机保留同名文件。": "%s と同じ名前のファイルがローカルにありません。\n\n設定はスライスファイル先頭から読み取る必要があり、プリンタはダウンロードを提供しないため、ローカルに保管が必要です。",
         "请先在文件列表中选中一个文件": "先にファイル一覧でファイルを選択してください",
         "切片参数": "スライス設定",
         "机型": "機種",
@@ -2053,6 +2254,14 @@ class AddPrinterDialog(DarkDialog):
                                 font=(FONT, 9), anchor="w",
                                 wraplength=int(360 * self.s))
         self.lbl_err.pack(fill="x", pady=(int(8 * self.s), 0))
+
+        self.btn_scan = RoundButton(
+            self.body, text=t("扫描局域网"), height=28, s=self.s, font_size=9,
+            command=self._scan)
+        self.btn_scan.pack(fill="x", pady=(int(4 * self.s), int(6 * self.s)))
+        self.scan_box = tk.Frame(self.body, bg=THEME["card"])
+        self.scan_box.pack(fill="x")
+
         self.add_buttons("添加", "取消")
         self.ent_ip.focus_set()
 
@@ -2061,6 +2270,52 @@ class AddPrinterDialog(DarkDialog):
                      insertbackground=THEME["text"], font=(FONT, 10), width=26)
         e.pack(fill="x", ipady=int(4 * self.s))
         return e
+
+    def _scan(self):
+        """扫本网段的 8081：屏幕坏了、不知道 IP 的时候靠这个找设备。"""
+        self.btn_scan.set_enabled(False)
+        self.btn_scan.set_text(t("扫描中…"))
+        for w in self.scan_box.winfo_children():
+            w.destroy()
+
+        def work():
+            hits = scan_lan()
+            try:
+                self.after(0, lambda: self._show_scan(hits))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_scan(self, hits):
+        self.btn_scan.set_enabled(True)
+        self.btn_scan.set_text(t("扫描局域网"))
+        for w in self.scan_box.winfo_children():
+            w.destroy()
+        if not hits:
+            tk.Label(self.scan_box, text=t("本网段没找到打印机"),
+                     bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 9),
+                     anchor="w").pack(fill="x")
+            return
+        tk.Label(self.scan_box, text=t("点一下填入："), bg=THEME["card"],
+                 fg=THEME["text_dim"], font=(FONT, 8), anchor="w").pack(fill="x")
+        for ip, info in hits[:6]:
+            label = tk.Label(self.scan_box, text="%s   %s" % (ip, info),
+                             bg=THEME["row"], fg=THEME["text"], font=(FONT, 9),
+                             anchor="w", cursor="hand2", padx=int(6 * self.s),
+                             pady=int(3 * self.s))
+            label.pack(fill="x", pady=(int(2 * self.s), 0))
+            label.bind("<Button-1>",
+                       lambda _e, _ip=ip, _name=info: self._fill(_ip, _name))
+
+    def _fill(self, ip, info):
+        self.ent_ip.delete(0, "end")
+        self.ent_ip.insert(0, ip)
+        raw = (info or "").strip()
+        model = raw.rsplit("-", 1)[0].strip() if "-" in raw else raw
+        if model:
+            self.ent_name.delete(0, "end")
+            self.ent_name.insert(0, model)
 
     def _on_ok(self):
         ip = self.ent_ip.get().strip()
@@ -2133,7 +2388,7 @@ class App(tk.Tk):
         self._wifi_sel = None
         self._gen = 0
         self._last_job_poll = 0.0
-        self.log_lines = []
+        self.log_lines = tail_log_file()
         self.log_win = None
         self.history = load_history()
         self.hist_win = None
@@ -2149,14 +2404,17 @@ class App(tk.Tk):
         self._select_index(idx, save=False)
         self.after(100, self._pump)
         self.after(1500, self._backfill_slices)
+        self.new_version = None
+        self.new_version_url = REPO_URL
+        self.after(4000, self._check_update)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.update_idletasks()
         self._dark_titlebar()
-        self._log("NovaUploader v%s 已启动，数据目录：%s"
+        self._log(t("NovaUploader v%s 已启动，数据目录：%s")
                   % (APP_VERSION, DATA_DIR))
         if self._migrated:
-            self._log("已把 printers.json 从程序目录迁移到用户目录"
-                      "（原文件改名为 printers.json.migrated）")
+            self._log(t("已把 printers.json 从程序目录迁移到用户目录"
+                      "（原文件改名为 printers.json.migrated）"))
 
     def _dark_titlebar(self):
         apply_dark_titlebar(self)
@@ -2634,7 +2892,7 @@ class App(tk.Tk):
             return
         ip, name = res
         if any(p["ip"] == ip for p in self.cfg["printers"]):
-            messagebox.showinfo("已存在", "这个 IP 已经在列表里了。", parent=self)
+            messagebox.showinfo(t("已存在"), t("这个 IP 已经在列表里了。"), parent=self)
             return
         self.cfg["printers"].append({"name": name, "ip": ip, "port": DEFAULT_PORT})
         save_config(self.cfg)
@@ -2645,14 +2903,14 @@ class App(tk.Tk):
         if self.current_index < 0 or not self.cfg["printers"]:
             return
         entry = self.cfg["printers"][self.current_index]
-        if not messagebox.askyesno("移除", "从列表移除 %s？\n（只影响本工具的列表）" % entry["ip"],
+        if not messagebox.askyesno(t("移除"), t("从列表移除 %s？\n（只影响本工具的列表）") % entry["ip"],
                                    parent=self):
             return
         self.cfg["printers"].pop(self.current_index)
         if not self.cfg["printers"]:
             self.cfg["last"] = ""
         save_config(self.cfg)
-        self._log("已移除打印机 %s" % entry["ip"])
+        self._log(t("已移除打印机 %s") % entry["ip"])
         self._render_printers()
         self._select_index(0)
 
@@ -2800,7 +3058,7 @@ class App(tk.Tk):
         entry["name"] = res[1]
         save_config(self.cfg)
         self._render_printers()
-        self._log("打印机 %s 的显示名改为 %s"
+        self._log(t("打印机 %s 的显示名改为 %s")
                   % (entry["ip"], self._printer_label(entry)))
 
     # ---------------- 数据刷新 ----------------
@@ -2901,13 +3159,13 @@ class App(tk.Tk):
     def _delete_selected(self):
         sel = self.tree_files.selection()
         if not sel:
-            messagebox.showinfo("提示", "请先在列表里选中要删除的文件。", parent=self)
+            messagebox.showinfo(t("提示"), t("请先在列表里选中要删除的文件。"), parent=self)
             return
         if self.busy:
-            messagebox.showinfo("提示", "当前有操作在进行中，请稍候。", parent=self)
+            messagebox.showinfo(t("提示"), t("当前有操作在进行中，请稍候。"), parent=self)
             return
         names = [self.tree_files.item(i, "values")[0] for i in sel]
-        if not messagebox.askyesno("删除", "将从打印机删除：\n\n" + "\n".join(names) + "\n\n确定？",
+        if not messagebox.askyesno(t("删除"), t("将从打印机删除：\n\n") + "\n".join(names) + t("\n\n确定？"),
                                    parent=self):
             return
         threading.Thread(target=self._delete_worker,
@@ -2951,7 +3209,7 @@ class App(tk.Tk):
             fresh.append(item)
             added += 1
         self._render_queue()
-        self._log("已加入队列 %d 个文件。" % added)
+        self._log(t("已加入队列 %d 个文件。") % added)
         if fresh:
             # 入队就把哈希算好，不必等到点上传；放后台线程，别卡住界面
             threading.Thread(target=self._md5_worker, args=(fresh,),
@@ -2981,11 +3239,11 @@ class App(tk.Tk):
 
     def _start_upload(self):
         if self.busy:
-            messagebox.showinfo("提示", "正在上传中，请稍候。", parent=self)
+            messagebox.showinfo(t("提示"), t("正在上传中，请稍候。"), parent=self)
             return
         pending = [i for i, it in enumerate(self.queue_files) if not it.get("done")]
         if not pending:
-            messagebox.showinfo("提示", "队列里没有待上传的文件，请先选择 .cws 文件。", parent=self)
+            messagebox.showinfo(t("提示"), t("队列里没有待上传的文件，请先选择 .cws 文件。"), parent=self)
             return
         self.busy = True
         threading.Thread(target=self._upload_worker,
@@ -3095,7 +3353,7 @@ class App(tk.Tk):
         else:
             self._wifi_sel = None
             self.btn_wifi.configure(text=self._fit_wifi_text("未发现 WiFi"))
-        self._log("扫描到 %d 个 WiFi。" % len(labels))
+        self._log(t("扫描到 %d 个 WiFi。") % len(labels))
 
     def _fit_wifi_text(self, text):
         """窄侧栏放不下长 SSID：按实测可用宽度截断，完整名仍在下拉菜单里。"""
@@ -3119,19 +3377,19 @@ class App(tk.Tk):
 
     def _connect_wifi(self):
         if self._printing:
-            messagebox.showwarning("已阻止",
+            messagebox.showwarning(t("已阻止"),
                                    "打印进行中，切换 WiFi 会中断打印。", parent=self)
             return
         label = getattr(self, "_wifi_sel", None)
         item = self._wifi_map.get(label) if label else None
         if not item:
-            messagebox.showinfo("提示", "请先点\u201c扫描\u201d，再选择一个 WiFi。", parent=self)
+            messagebox.showinfo(t("提示"), t("请先点\u201c扫描\u201d，再选择一个 WiFi。"), parent=self)
             return
         ssid = item["ssid"]
         sec = int(item.get("security") or 0)
         pwd = self.ent_pwd.get()
         if sec != 0 and not pwd:
-            messagebox.showinfo("提示", "该 WiFi 加密，需要填密码。", parent=self)
+            messagebox.showinfo(t("提示"), t("该 WiFi 加密，需要填密码。"), parent=self)
             return
         if not messagebox.askyesno(
                 "连接 WiFi",
@@ -3213,13 +3471,13 @@ class App(tk.Tk):
 
     def _toggle_pause(self):
         if not self._job_id:
-            messagebox.showinfo("提示", "当前没有正在打印的任务。", parent=self)
+            messagebox.showinfo(t("提示"), t("当前没有正在打印的任务。"), parent=self)
             return
         self._run_action("暂停/继续", lambda p: p.job_toggle(self._job_id))
 
     def _stop_print(self):
         if not self._job_id:
-            messagebox.showinfo("提示", "当前没有正在打印的任务。", parent=self)
+            messagebox.showinfo(t("提示"), t("当前没有正在打印的任务。"), parent=self)
             return
         if not messagebox.askyesno(
                 "停止打印",
@@ -3230,16 +3488,16 @@ class App(tk.Tk):
 
     def _move_z(self, distance):
         if self._printing:
-            messagebox.showwarning("已阻止", "打印进行中，不能移动 Z 轴。", parent=self)
+            messagebox.showwarning(t("已阻止"), t("打印进行中，不能移动 Z 轴。"), parent=self)
             return
         raw = self.printer.lift_raw(distance)
-        self._log("Z 轴移动 %+g mm，实际发送参数 %g" % (distance, raw))
+        self._log(t("Z 轴移动 %+g mm，实际发送参数 %g") % (distance, raw))
         self._run_action("Z 轴移动 %+g mm" % distance,
                          lambda p: p.printer_move(distance))
 
     def _printer_home(self):
         if self._printing:
-            messagebox.showwarning("已阻止", "打印进行中，不能归位。", parent=self)
+            messagebox.showwarning(t("已阻止"), t("打印进行中，不能归位。"), parent=self)
             return
         if not messagebox.askyesno(
                 "Z 轴归位",
@@ -3250,11 +3508,11 @@ class App(tk.Tk):
 
     def _start_print(self):
         if self._printing:
-            messagebox.showwarning("提示", "打印机正在打印，请等待完成或先停止。", parent=self)
+            messagebox.showwarning(t("提示"), t("打印机正在打印，请等待完成或先停止。"), parent=self)
             return
         sel = self.tree_files.selection()
         if not sel:
-            messagebox.showinfo("提示", "请先在文件列表中选中要打印的文件。", parent=self)
+            messagebox.showinfo(t("提示"), t("请先在文件列表中选中要打印的文件。"), parent=self)
             return
         if len(sel) > 1:
             messagebox.showinfo(
@@ -3367,6 +3625,11 @@ class App(tk.Tk):
                 kind, payload = self.events.get_nowait()
                 if kind == "log":
                     self._log(payload)
+                elif kind == "update":
+                    ver, url = payload
+                    self.new_version, self.new_version_url = ver, url
+                    self._log(t("发现新版本 v%s（当前 v%s），可在关于页查看")
+                              % (ver, APP_VERSION))
                 elif kind == "files":
                     self._fill_files(payload)
                 elif kind == "job":
@@ -3410,7 +3673,7 @@ class App(tk.Tk):
         self.cfg["notify"] = self._notify_on
         save_config(self.cfg)
         self._sync_notify_btn()
-        self._log("打印完成通知已%s。" % ("开启" if self._notify_on else "关闭"))
+        self._log(t("打印完成通知已%s。") % (t("开启") if self._notify_on else t("关闭")))
         if self._notify_on:
             play_tone("ok")
 
@@ -3425,7 +3688,7 @@ class App(tk.Tk):
         elapsed = (fmt_duration((rec.get("elapsed_ms") or 0) / 1000.0)
                    if rec.get("elapsed_ms") else "")
         msg = cn + ("，用时 " + elapsed if elapsed else "")
-        self._log("打印%s：%s" % (cn, name))
+        self._log(t("打印%s：%s") % (cn, name))
         if ok:
             self._mark_machine_ok(rec.get("name"))
         if not self._notify_on:
@@ -3464,6 +3727,17 @@ class App(tk.Tk):
             cache_slice(name, 0, params)
         except Exception:
             pass
+
+    def _check_update(self):
+        threading.Thread(target=self._update_worker, daemon=True).start()
+
+    def _update_worker(self):
+        hit = fetch_latest_release()
+        if not hit:
+            return
+        remote, url = hit
+        if version_tuple(remote) > version_tuple(APP_VERSION):
+            self.events.put(("update", (remote, url)))
 
     def _backfill_slices(self, limit=24):
         """用已有打印历史补齐老记录：成功过的文件补机型，本地在的补 MD5。
@@ -3504,7 +3778,7 @@ class App(tk.Tk):
                     changed += 1
             if changed:
                 save_slices(data)
-                self._log("已按打印历史补齐 %d 条切片记录" % changed)
+                self._log(t("已按打印历史补齐 %d 条切片记录") % changed)
         except Exception:
             pass
 
@@ -3524,7 +3798,7 @@ class App(tk.Tk):
             if rec.get("machine_ok") == model:
                 return
             cache_slice(job_name, 0, machine_ok=model)
-            self._log("已记录 %s 在 %s 上打印成功" % (job_name, model))
+            self._log(t("已记录 %s 在 %s 上打印成功") % (job_name, model))
         except Exception:
             pass
 
@@ -3587,7 +3861,7 @@ class App(tk.Tk):
         self.hist_win = HistoryWindow(self, self.s, list(self.history.values()))
 
     def _clear_history(self):
-        if not messagebox.askyesno("清空历史",
+        if not messagebox.askyesno(t("清空历史"),
                                    "将删除本机保存的全部打印历史记录。\n\n确定吗？",
                                    parent=self):
             return
@@ -3595,7 +3869,7 @@ class App(tk.Tk):
         save_history({})
         if self.hist_win and self.hist_win.winfo_exists():
             self.hist_win.refresh([])
-        self._log("打印历史已清空。")
+        self._log(t("打印历史已清空。"))
 
     # ---------------- 日志 ----------------
     def _log(self, msg, status=None):
@@ -3607,6 +3881,7 @@ class App(tk.Tk):
             if head:
                 msg = head + "\n" + msg[brace:]
         line = "[%s] %s" % (time.strftime("%H:%M:%S"), msg)
+        append_log_file(line)
         self.log_lines.append(line)
         if len(self.log_lines) > 2000:
             del self.log_lines[:500]
@@ -3738,6 +4013,21 @@ class CwsInfoWindow(tk.Toplevel):
         note = (t("数值取自切片文件头部，用时取自本机打印记录")
                 if info.get("actual_s") else
                 t("数值取自切片文件头部，用时按层参数推算"))
+        newver = getattr(master, "new_version", None)
+        if newver:
+            link = tk.Label(box, text=t("发现新版本 v%s，点此下载") % newver,
+                            bg=THEME["card"], fg=THEME["accent"],
+                            font=(FONT, 9, "underline"), cursor="hand2", anchor="w")
+            link.pack(fill="x", padx=int(18 * s), pady=(int(8 * s), 0))
+
+            def open_release(_e=None, _u=getattr(master, "new_version_url", REPO_URL)):
+                try:
+                    os.startfile(_u)
+                except Exception:
+                    pass
+
+            link.bind("<Button-1>", open_release)
+
         tk.Label(box, text=note,
                  bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 8), anchor="w").pack(
             fill="x", padx=int(16 * s), pady=(int(10 * s), int(12 * s)))

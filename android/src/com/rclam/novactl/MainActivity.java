@@ -39,7 +39,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -50,7 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.8.11";
+    private static final String APP_VERSION = "0.9.0";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
@@ -65,6 +67,8 @@ public class MainActivity extends Activity {
     private int pollGap = POLL_MS;
     private int failStreak = 0;
     private String lastDev = "—";
+    private String devModel = "";
+    private String devSn = "";
     private boolean needPrinterInfo = true;
     private long lastFileAt = 0;
 
@@ -83,6 +87,7 @@ public class MainActivity extends Activity {
 
     // ---- 日志与通知 ----
     private static final int LOG_LIMIT = 300;
+    private static final int HIST_LIMIT = 200;
     private static final String CHANNEL_ID = "nova_job";
     private static final String REPO_URL = "https://github.com/Rechalliberalexmoll/nova-uploader";
     private static final int NOTIFY_ID = 1001;
@@ -671,6 +676,13 @@ public class MainActivity extends Activity {
             String pinfo = safeGet(base() + "/setting/printerInfo");
             if (pinfo.length() > 0) {
                 lastDev = prettyDev(pinfo);
+                int dash = pinfo.lastIndexOf('-');
+                if (dash > 0 && pinfo.length() - dash - 1 >= 6) {
+                    devModel = pinfo.substring(0, dash).trim();
+                    devSn = pinfo.substring(dash + 1).trim();
+                } else {
+                    devModel = pinfo.trim();
+                }
                 needPrinterInfo = false;
             }
         }
@@ -733,7 +745,8 @@ public class MainActivity extends Activity {
                 u.params = paramsLine(last);
             }
         }
-        u.history = historyText(arr);
+        mergeHistory(arr, devModel, devSn);
+        u.history = localHistoryText();
 
         // 文件列表：30 秒拉一次即可，起印/删除后会主动重置计时
         long now = System.currentTimeMillis();
@@ -786,6 +799,91 @@ public class MainActivity extends Activity {
         if (curMs > 0) {
             if (sb.length() > 0) sb.append("　·　");
             sb.append(T.t("当前层 ")).append(one(curMs / 1000.0)).append("s");
+        }
+        return sb.toString();
+    }
+
+    /** 把固件返回的任务合并进本地历史，按 id 去重，只留最近若干条。 */
+    private void mergeHistory(JSONArray jobs, String model, String sn) {
+        try {
+            SharedPreferences sp = getSharedPreferences("nova", MODE_PRIVATE);
+            Map<String, JSONObject> byId = new LinkedHashMap<String, JSONObject>();
+            JSONArray old = new JSONArray(sp.getString("history", "[]"));
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject o = old.optJSONObject(i);
+                if (o != null && o.optString("id", "").length() > 0) {
+                    byId.put(o.optString("id"), o);
+                }
+            }
+            for (int i = 0; i < jobs.length(); i++) {
+                JSONObject j = jobs.optJSONObject(i);
+                if (j == null) {
+                    continue;
+                }
+                String id = j.optString("id", "");
+                if (id.length() == 0) {
+                    continue;
+                }
+                JSONObject rec = byId.get(id);
+                if (rec == null) {
+                    rec = new JSONObject();
+                }
+                rec.put("id", id);
+                rec.put("name", j.optString("jobName", ""));
+                rec.put("status", j.optString("status", ""));
+                rec.put("begin", j.optLong("beginPrintTime"));
+                rec.put("end", j.optLong("endPrintTime"));
+                rec.put("slices", j.optInt("totalSlices"));
+                rec.put("elapsed", j.optLong("elapsedTime"));
+                rec.put("avg", j.optLong("averageSliceTime"));
+                if (model != null && model.length() > 0) {
+                    rec.put("model", model);
+                }
+                if (sn != null && sn.length() > 0) {
+                    rec.put("sn", sn);
+                }
+                byId.put(id, rec);
+            }
+            List<JSONObject> all = new ArrayList<JSONObject>(byId.values());
+            Collections.sort(all, new Comparator<JSONObject>() {
+                @Override
+                public int compare(JSONObject a, JSONObject b) {
+                    long x = a.optLong("begin");
+                    long y = b.optLong("begin");
+                    return x == y ? 0 : (y > x ? 1 : -1);
+                }
+            });
+            JSONArray keep = new JSONArray();
+            for (int i = 0; i < Math.min(all.size(), HIST_LIMIT); i++) {
+                keep.put(all.get(i));
+            }
+            sp.edit().putString("history", keep.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 读本地历史渲染成折叠区里的文本，不依赖打印机是否还留着记录。 */
+    private String localHistoryText() {
+        StringBuilder sb = new StringBuilder();
+        try {
+            JSONArray arr = new JSONArray(
+                    getSharedPreferences("nova", MODE_PRIVATE).getString("history", "[]"));
+            if (arr.length() == 0) {
+                return T.t("打印机上还没有任务记录");
+            }
+            int n = Math.min(arr.length(), 12);
+            for (int i = 0; i < n; i++) {
+                JSONObject o = arr.getJSONObject(i);
+                long el = o.optLong("elapsed");
+                sb.append(ts(o.optLong("begin")))
+                        .append("  ").append(statusCn(o.optString("status", "")))
+                        .append(el > 0 ? "  " + dur(el) : "")
+                        .append("  ").append(o.optString("name", ""));
+                if (i < n - 1) {
+                    sb.append('\n');
+                }
+            }
+        } catch (Exception ignored) {
         }
         return sb.toString();
     }

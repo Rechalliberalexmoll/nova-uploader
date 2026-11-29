@@ -53,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.8"
+APP_VERSION = "0.8.9"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -2724,7 +2724,7 @@ class App(tk.Tk):
                 return hit
         return None
 
-    def _show_file_params(self):
+    def _show_file_params(self, _e=None):
         sel = self.tree_files.selection()
         if not sel:
             messagebox.showinfo(t("提示"), t("请先在文件列表中选中一个文件"), parent=self)

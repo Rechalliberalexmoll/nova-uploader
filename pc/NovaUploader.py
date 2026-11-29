@@ -53,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.9"
+APP_VERSION = "0.8.10"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -1119,7 +1119,6 @@ _I18N = {
 
         "文件 MD5": "File MD5",
         "已验证机型": "Verified on",
-        "%s（打印成功过）": "%s (printed successfully)",
 
         "查看参数": "Parameters",
         "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "Read slice parameters from a local .cws of the same name\\nOne file at a time",
@@ -1287,7 +1286,6 @@ _I18N = {
         "%s（已成功 %d 次）": "%s（成功 %d 回）",
         "文件 MD5": "ファイル MD5",
         "已验证机型": "実績機種",
-        "%s（打印成功过）": "%s（印刷成功済み）",
         "查看参数": "設定を見る",
         "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "同じ名前のローカル .cws からスライス設定を読みます\\n一度に1ファイルのみ",
         "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl で複数選択、Shift で範囲選択\\n印刷開始は1ファイルのみ",
@@ -3802,7 +3800,7 @@ class CwsInfoWindow(tk.Toplevel):
         if cached.get("md5"):
             rows.append((t("文件 MD5"), cached["md5"]))
         if cached.get("machine_ok"):
-            rows.append((t("已验证机型"), t("%s（打印成功过）") % cached["machine_ok"]))
+            rows.append((t("已验证机型"), str(cached["machine_ok"])))
         return rows
 
 

@@ -50,7 +50,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.7.7"
+APP_VERSION = "0.8.0"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -775,18 +775,18 @@ def fmt_params(thickness, layer_ms, bottom_ms, bottom_num, lift_d, lift_s, cur_m
     parts = []
     try:
         if thickness:
-            parts.append("层高 %gmm" % float(thickness))
+            parts.append(t("层高 %gmm") % float(thickness))
         bottoming = bottom_num and cur_slice and cur_slice <= bottom_num
         exp_ms = bottom_ms if (bottoming and bottom_ms) else layer_ms
         if exp_ms:
-            parts.append("当前曝光 %.1fs%s" % (float(exp_ms) / 1000.0,
-                                            "（底层）" if bottoming else ""))
+            parts.append(t("当前曝光 %.1fs%s") % (float(exp_ms) / 1000.0,
+                                              t("（底层）") if bottoming else ""))
         if lift_d and lift_s:
-            parts.append("抬升 %gmm @ %gmm/min" % (float(lift_d), float(lift_s)))
+            parts.append(t("抬升 %gmm @ %gmm/min") % (float(lift_d), float(lift_s)))
         elif lift_d:
-            parts.append("抬升 %gmm" % float(lift_d))
+            parts.append(t("抬升 %gmm") % float(lift_d))
         if cur_ms:
-            parts.append("当前层耗时 %.1fs" % (float(cur_ms) / 1000.0))
+            parts.append(t("当前层耗时 %.1fs") % (float(cur_ms) / 1000.0))
     except (TypeError, ValueError):
         pass
     return "  ·  ".join(parts)
@@ -832,6 +832,18 @@ def fmt_duration(seconds):
     seconds = int(max(0, seconds))
     hours, rem = divmod(seconds, 3600)
     minutes, secs = divmod(rem, 60)
+    if LANG == "ja":
+        if hours:
+            return f"{hours}時間{minutes:02d}分"
+        if minutes:
+            return f"{minutes}分{secs:02d}秒"
+        return f"{secs}秒"
+    if LANG == "en":
+        if hours:
+            return f"{hours}h {minutes:02d}m"
+        if minutes:
+            return f"{minutes}m {secs:02d}s"
+        return f"{secs}s"
     if hours:
         return f"{hours}小时{minutes:02d}分"
     if minutes:
@@ -841,6 +853,275 @@ def fmt_duration(seconds):
 
 # ==================== 界面主题 ====================
 # 配色取自 NovaMaker 原版界面截图的实际采样值
+# ---------------- 多语言 ----------------
+# 以「中文原文」作键：漏翻的条目自动回退中文，不会出现空字符串或崩溃。
+# 切换语言后由 App 重启自己生效（与官方一致，不做原地热切换）。
+LANG = "zh"
+LANG_ITEMS = (("zh", "中文"), ("ja", "日本語"), ("en", "English"))
+
+_I18N = {
+    "en": {
+        "NovaUploader — 打印机管理": "NovaUploader — Printer Manager",
+        "选择打印机": "Printers",
+        "添加": "Add",
+        "改名": "Rename",
+        "移除": "Remove",
+        "连接信息": "Connection",
+        "网络设置": "Network",
+        "型号": "Model",
+        "序列号": "Serial",
+        "端口": "Port",
+        "Z 系数": "Z scale",
+        "状态": "State",
+        "打印状态": "Status",
+        "打印控制": "Controls",
+        "文件列表": "Files",
+        "上传队列": "Upload queue",
+        "未连接": "Offline",
+        "已连接": "Connected",
+        "连接中…": "Connecting…",
+        "连接失败": "Connection failed",
+        "空闲": "Idle",
+        "打印中": "Printing",
+        "已暂停": "Paused",
+        "暂停": "Pause",
+        "继续": "Resume",
+        "停止打印": "Stop",
+        "归位": "Home",
+        "Z 轴": "Z axis",
+        "打印中已锁定": "Locked while printing",
+        "未连接打印机": "No printer connected",
+        "名称": "Name",
+        "大小": "Size",
+        "修改时间": "Modified",
+        "样式": "Style",
+        "文件": "File",
+        "删除选中": "Delete",
+        "刷新": "Refresh",
+        "开始打印": "Print",
+        "选择 .cws 文件": "Choose .cws",
+        "开始上传": "Upload",
+        "清空": "Clear",
+        "就绪": "Ready",
+        "扫描": "Scan",
+        "连接": "Connect",
+        "未配置": "Not set",
+        "通知 开": "Notify on",
+        "通知 关": "Notify off",
+        "打印历史": "History",
+        "日志": "Log",
+        "关于": "About",
+        "已用": "Elapsed",
+        "剩余": "Left",
+        "预计 %s 完成": "ETA %s",
+        "计算中…": "calculating…",
+        "还没有打印机": "No printer yet",
+        "点下面「添加」填 IP": "Tap Add below and enter an IP",
+        "未添加打印机": "No printer added",
+        "一次只能打印一个": "One file at a time",
+        "提示": "Notice",
+        "确定": "OK",
+        "取消": "Cancel",
+        "已用": "Elapsed",
+        "剩余": "Left",
+        "层": "layers",
+        "IP": "IP",
+        "当前曝光 %.1fs%s": "露光 %.1fs%s",
+        "（底层）": "（下層）",
+        "层高 %gmm": "layer %gmm",
+        "当前曝光 %.1fs%s": "exposure %.1fs%s",
+        "（底层）": " (bottom)",
+        "抬升 %gmm @ %gmm/min": "lift %gmm @ %gmm/min",
+        "抬升 %gmm": "lift %gmm",
+        "当前层耗时 %.1fs": "this layer %.1fs",
+        "已连接 %s — %s / %s": "Connected %s — %s / %s",
+        "网线": "有線LAN",
+        "选择 ▾": "選択 ▾",
+        "⏸  暂停": "⏸  一時停止",
+        "▶  继续": "▶  再開",
+        "■  停止打印": "■  印刷中止",
+        "1（默认）": "1（既定）",
+        "%g（默认）": "%g（既定）",
+        "网线": "Ethernet",
+        "选择 ▾": "Select ▾",
+        "⏸  暂停": "⏸  Pause",
+        "▶  继续": "▶  Resume",
+        "■  停止打印": "■  Stop",
+        "打印中已锁定": "Locked while printing",
+        "1（默认）": "1 (default)",
+        "%g（默认）": "%g (default)",
+        "%g（已校准）": "%g (calibrated)",
+        "打印完成": "Print finished",
+        "打印中断": "Print interrupted",
+        "打印中，不能起印": "Printing, cannot start",
+        "未选择": "none selected",
+        "已选": "selected",
+        "关闭": "Close",
+        "保存": "Save",
+        "语言": "Language",
+        "重启生效": "Takes effect after restart",
+        "数据目录": "Data folder",
+        "项目主页": "Repository",
+        "关于 NovaUploader": "About NovaUploader",
+        "Nova3D 光固化树脂打印机的第三方桌面端工具。\n直接连接打印机自带的 8081 接口，不经过厂商云端，也不需要登录。":
+            "A third-party desktop tool for Nova3D resin printers.\nIt talks to the printer's own 8081 API — no vendor cloud, no sign-in.",
+        "MIT 许可　·　日志只存在内存，除打印机外不上传任何数据":
+            "MIT licence · logs stay in memory; nothing is uploaded except to the printer",
+        "运行日志": "Runtime log",
+        "清空历史": "Clear history",
+        "打印机": "Printer",
+        "结束时间": "Finished",
+        "任务名": "Job",
+        "层数": "Layers",
+        "用时": "Duration",
+        "平均层时": "Avg layer",
+        "添加打印机": "Add printer",
+        "打印机 IP 地址": "Printer IP address",
+        "显示名称（留空则用 IP）": "Display name (blank = IP)",
+        "重命名打印机": "Rename printer",
+        "显示名称（留空则显示型号或 IP）": "Display name (blank = model or IP)",
+        "还没有打印机\n点下面「添加」填 IP": "No printer yet\nUse Add below and enter an IP",
+        "IP 格式不对，应形如 192.168.1.100": "Invalid IP, expected e.g. 192.168.1.100",
+        "IP 每段必须在 0-255 之间": "Each IP segment must be within 0-255",
+        "WiFi": "WiFi",
+        "全部打印机  \u25be": "All printers  \u25be",
+        "共 %d 条": "%d records",
+        "数据目录：%s": "Data folder: %s",
+        "还没有打印机\n点下面「添加」填 IP": "No printer yet\nUse Add below and enter an IP",
+    },
+    "ja": {
+        "NovaUploader — 打印机管理": "NovaUploader — プリンタ管理",
+        "选择打印机": "プリンタ選択",
+        "添加": "追加",
+        "改名": "名前変更",
+        "移除": "削除",
+        "连接信息": "接続情報",
+        "网络设置": "ネットワーク",
+        "型号": "機種",
+        "序列号": "シリアル",
+        "端口": "ポート",
+        "Z 系数": "Z 係数",
+        "状态": "状態",
+        "打印状态": "印刷状態",
+        "打印控制": "印刷操作",
+        "文件列表": "ファイル一覧",
+        "上传队列": "アップロード待ち",
+        "未连接": "未接続",
+        "已连接": "接続済み",
+        "连接中…": "接続中…",
+        "连接失败": "接続失敗",
+        "空闲": "待機",
+        "打印中": "印刷中",
+        "已暂停": "一時停止中",
+        "暂停": "一時停止",
+        "继续": "再開",
+        "停止打印": "印刷中止",
+        "归位": "原点復帰",
+        "Z 轴": "Z 軸",
+        "打印中已锁定": "印刷中はロック",
+        "未连接打印机": "プリンタ未接続",
+        "名称": "名前",
+        "大小": "サイズ",
+        "修改时间": "更新日時",
+        "样式": "スタイル",
+        "文件": "ファイル",
+        "删除选中": "削除",
+        "刷新": "更新",
+        "开始打印": "印刷開始",
+        "选择 .cws 文件": ".cws を選択",
+        "开始上传": "アップロード",
+        "清空": "クリア",
+        "就绪": "待機中",
+        "扫描": "スキャン",
+        "连接": "接続",
+        "未配置": "未設定",
+        "通知 开": "通知 オン",
+        "通知 关": "通知 オフ",
+        "打印历史": "印刷履歴",
+        "日志": "ログ",
+        "关于": "情報",
+        "已用": "経過",
+        "剩余": "残り",
+        "预计 %s 完成": "%s 完了予定",
+        "计算中…": "計算中…",
+        "还没有打印机": "プリンタがありません",
+        "点下面「添加」填 IP": "下の「追加」で IP を入力",
+        "未添加打印机": "プリンタ未登録",
+        "一次只能打印一个": "一度に1ファイルのみ",
+        "提示": "お知らせ",
+        "确定": "OK",
+        "取消": "キャンセル",
+        "已用": "経過",
+        "剩余": "残り",
+        "层": "レイヤー",
+        "IP": "IP",
+        "打印完成": "印刷完了",
+        "打印中断": "印刷中断",
+        "打印中，不能起印": "印刷中は開始できません",
+        "未选择": "未選択",
+        "已选": "選択済み",
+        "关闭": "閉じる",
+        "保存": "保存",
+        "语言": "言語",
+        "重启生效": "再起動後に反映されます",
+        "数据目录": "データフォルダ",
+        "项目主页": "リポジトリ",
+        "关于 NovaUploader": "NovaUploader について",
+        "Nova3D 光固化树脂打印机的第三方桌面端工具。\n直接连接打印机自带的 8081 接口，不经过厂商云端，也不需要登录。":
+            "Nova3D 光造形プリンタ向けの非公式デスクトップツールです。\nプリンタ自身の 8081 ポートへ直接接続し、メーカーのクラウドやログインは使いません。",
+        "MIT 许可　·　日志只存在内存，除打印机外不上传任何数据":
+            "MIT ライセンス　·　ログはメモリ上のみ、プリンタ以外へは送信しません",
+        "运行日志": "動作ログ",
+        "清空历史": "履歴を消去",
+        "打印机": "プリンタ",
+        "结束时间": "終了日時",
+        "任务名": "ジョブ名",
+        "层数": "レイヤー数",
+        "用时": "所要時間",
+        "平均层时": "平均レイヤー",
+        "添加打印机": "プリンタを追加",
+        "打印机 IP 地址": "プリンタの IP アドレス",
+        "显示名称（留空则用 IP）": "表示名（空欄なら IP）",
+        "重命名打印机": "プリンタ名を変更",
+        "显示名称（留空则显示型号或 IP）": "表示名（空欄なら機種または IP）",
+        "还没有打印机\n点下面「添加」填 IP": "プリンタがありません\n下の「追加」で IP を入力",
+        "层高 %gmm": "レイヤー %gmm",
+        "抬升 %gmm @ %gmm/min": "リフト %gmm @ %gmm/min",
+        "抬升 %gmm": "リフト %gmm",
+        "当前层耗时 %.1fs": "現レイヤー %.1fs",
+        "已连接 %s — %s / %s": "接続済み %s — %s / %s",
+        "%g（已校准）": "%g（調整済み）",
+        "%g（默认）": "%g（既定）",
+        "⏸  暂停": "⏸  一時停止",
+        "■  停止打印": "■  印刷中止",
+        "▶  继续": "▶  再開",
+        "IP 格式不对，应形如 192.168.1.100": "IP の形式が正しくありません（例 192.168.1.100）",
+        "IP 每段必须在 0-255 之间": "IP の各セグメントは 0〜255 の範囲です",
+        "WiFi": "WiFi",
+        "全部打印机  \u25be": "すべてのプリンタ  \u25be",
+        "共 %d 条": "%d 件",
+        "当前曝光 %.1fs%s": "露光 %.1fs%s",
+        "数据目录：%s": "データフォルダ：%s",
+        "网线": "有線LAN",
+        "还没有打印机\n点下面「添加」填 IP": "プリンタがありません\n下の「追加」で IP を入力",
+        "选择 ▾": "選択 ▾",
+        "（底层）": "（下層）",
+    },
+}
+
+
+def set_language(code):
+    global LANG
+    LANG = code if code in ("zh", "ja", "en") else "zh"
+
+
+def t(text):
+    """查语言表；中文或查不到都回退原文。"""
+    if LANG == "zh" or not text:
+        return text
+    return _I18N.get(LANG, {}).get(text, text)
+
+
 THEME = {
     "bg":        "#262626",   # 页面底色
     "card":      "#333333",   # 卡片正文
@@ -1363,7 +1644,7 @@ class DarkDialog(tk.Toplevel):
         self.bind("<Escape>", lambda _e: self._on_cancel())
         self.bind("<Return>", lambda _e: self._on_ok())
 
-    def add_buttons(self, ok_text="确定", cancel_text="取消"):
+    def add_buttons(self, ok_text=t("确定"), cancel_text=t("取消")):
         if cancel_text:
             RoundButton(self.btnbar, text=cancel_text, width=88, height=30, s=self.s,
                         command=self._on_cancel).pack(side="right",
@@ -1397,7 +1678,7 @@ class DarkDialog(tk.Toplevel):
         return self.result
 
 
-def ask_dark(master, title, message, kind="info", ok_text="确定", cancel_text=None):
+def ask_dark(master, title, message, kind="info", ok_text=t("确定"), cancel_text=None):
     """深色提示 / 确认框。kind: info / warn / error / ask"""
     color = {"warn": THEME["warn"], "error": THEME["err"]}.get(kind, THEME["text"])
     dlg = DarkDialog(master, title)
@@ -1438,11 +1719,11 @@ class AddPrinterDialog(DarkDialog):
     def __init__(self, master, s=None):
         super().__init__(master, "添加打印机", s=s)
         pad = int(6 * self.s)
-        tk.Label(self.body, text="打印机 IP 地址", bg=THEME["card"],
+        tk.Label(self.body, text=t("打印机 IP 地址"), bg=THEME["card"],
                  fg=THEME["text_dim"], font=(FONT, 9), anchor="w").pack(
             fill="x", pady=(pad, int(2 * self.s)))
         self.ent_ip = self._entry()
-        tk.Label(self.body, text="显示名称（留空则用 IP）", bg=THEME["card"],
+        tk.Label(self.body, text=t("显示名称（留空则用 IP）"), bg=THEME["card"],
                  fg=THEME["text_dim"], font=(FONT, 9), anchor="w").pack(
             fill="x", pady=(int(10 * self.s), int(2 * self.s)))
         self.ent_name = self._entry()
@@ -1462,10 +1743,10 @@ class AddPrinterDialog(DarkDialog):
     def _on_ok(self):
         ip = self.ent_ip.get().strip()
         if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", ip):
-            self.lbl_err.configure(text="IP 格式不对，应形如 192.168.1.100")
+            self.lbl_err.configure(text=t("IP 格式不对，应形如 192.168.1.100"))
             return
         if any(int(x) > 255 for x in ip.split(".")):
-            self.lbl_err.configure(text="IP 每段必须在 0-255 之间")
+            self.lbl_err.configure(text=t("IP 每段必须在 0-255 之间"))
             return
         self.result = (ip, self.ent_name.get().strip() or ip)
         self.destroy()
@@ -1477,7 +1758,7 @@ class RenameDialog(DarkDialog):
     def __init__(self, master, s=None, current=""):
         super().__init__(master, "重命名打印机", s=s)
         pad = int(6 * self.s)
-        tk.Label(self.body, text="显示名称（留空则显示型号或 IP）", bg=THEME["card"],
+        tk.Label(self.body, text=t("显示名称（留空则显示型号或 IP）"), bg=THEME["card"],
                  fg=THEME["text_dim"], font=(FONT, 9), anchor="w").pack(
             fill="x", pady=(pad, int(2 * self.s)))
         self.ent = tk.Entry(self.body, bg=THEME["row"], fg=THEME["text"], relief="flat",
@@ -1508,7 +1789,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.s = max(1.0, self.winfo_fpixels("1i") / 96.0)
-        self.title("NovaUploader — 打印机管理")
+        self.title("NovaUploader")
         self.configure(bg=THEME["bg"])
         self.geometry("%dx%d" % (int(1180 * self.s), int(760 * self.s)))
         self.minsize(int(1000 * self.s), int(660 * self.s))
@@ -1516,6 +1797,8 @@ class App(tk.Tk):
 
         self._migrated = migrate_legacy_config()
         self.cfg = load_config()
+        set_language(self.cfg.get("lang") or "zh")
+        self.title(t("NovaUploader — 打印机管理"))
         self.events = queue.Queue()
         self.printer = None
         self.queue_files = []
@@ -1591,24 +1874,24 @@ class App(tk.Tk):
         status.pack(side="bottom", fill="x")
         status.pack_propagate(False)
         # 先摆按钮：按钮宽度固定，标签只占剩余空间，长文本不会再挤坏按钮
-        RoundButton(status, text="日志", width=74, height=26, s=s,
+        RoundButton(status, text=t("日志"), width=74, height=26, s=s,
                     command=self._show_log).pack(side="right",
                                                  padx=(int(8 * s), int(12 * s)),
                                                  pady=int(8 * s))
-        RoundButton(status, text="打印历史", width=90, height=26, s=s,
+        RoundButton(status, text=t("打印历史"), width=90, height=26, s=s,
                     command=self._show_history).pack(side="right",
                                                      padx=(int(8 * s), 0),
                                                      pady=int(8 * s))
         self.btn_notify = RoundButton(status, text="", width=82, height=26, s=s,
                                       command=self._toggle_notify)
         self.btn_notify.pack(side="right", padx=(int(8 * s), 0), pady=int(8 * s))
-        RoundButton(status, text="关于", width=68, height=26, s=s,
+        RoundButton(status, text=t("关于"), width=68, height=26, s=s,
                     command=self._show_about).pack(side="right",
                                                    padx=(int(8 * s), 0),
                                                    pady=int(8 * s))
         self._sync_notify_btn()
 
-        self.lbl_status = tk.Label(status, text="就绪", bg=THEME["bg"], fg=THEME["text_dim"],
+        self.lbl_status = tk.Label(status, text=t("就绪"), bg=THEME["bg"], fg=THEME["text_dim"],
                                    font=(FONT, 9), anchor="w", justify="left")
         self.lbl_status.pack(side="left", fill="x", expand=True,
                              padx=(int(14 * s), int(6 * s)))
@@ -1627,7 +1910,7 @@ class App(tk.Tk):
         side.grid(row=0, column=0, rowspan=3, sticky="nsew", padx=(0, int(5 * s)))
         side.pack_propagate(False)
 
-        card_p = Card(side, "选择打印机", s)
+        card_p = Card(side, t("选择打印机"), s)
         card_p.pack(fill="x")
         card_p.add_header_widget(
             RoundButton(card_p.canvas, text="⟳", width=28, height=22, s=s, font_size=10,
@@ -1638,33 +1921,33 @@ class App(tk.Tk):
 
         btns = tk.Frame(card_p.body, bg=THEME["card"])
         btns.pack(fill="x", padx=int(4 * s), pady=(0, int(8 * s)))
-        for text, cmd in (("添加", self._add_printer),
-                          ("改名", self._rename_current),
-                          ("移除", self._remove_printer)):
-            RoundButton(btns, text=text, width=44, height=30, s=s,
+        for label, cmd in ((t("添加"), self._add_printer),
+                           (t("改名"), self._rename_current),
+                           (t("移除"), self._remove_printer)):
+            RoundButton(btns, text=label, height=30, s=s, padx=6,
                         font_size=9, command=cmd).pack(
-                side="left", padx=(0, int(3 * s)))
+                side="left", fill="x", expand=True, padx=(0, int(3 * s)))
 
-        card_net = Card(side, "网络设置", s)
+        card_net = Card(side, t("网络设置"), s)
         card_net.pack(side="bottom", fill="x", pady=(int(5 * s), 0))
 
-        card_info = Card(side, "连接信息", s)
+        card_info = Card(side, t("连接信息"), s)
         card_info.pack(fill="both", expand=True, pady=(int(5 * s), 0))
 
         # ---- 顶部通栏：打印状态 ----
-        card_job = Card(body, "打印状态", s)
+        card_job = Card(body, t("打印状态"), s)
         card_job.grid(row=0, column=1, columnspan=2, sticky="nsew", pady=(0, int(5 * s)))
 
         # ---- 右列上：打印控制 ----
-        card_ctl = Card(body, "打印控制", s)
+        card_ctl = Card(body, t("打印控制"), s)
         card_ctl.grid(row=1, column=2, sticky="nsew", pady=(0, int(5 * s)))
 
         # ---- 左列：文件列表整列贯通 ----
-        card_files = Card(body, "文件列表", s)
+        card_files = Card(body, t("文件列表"), s)
         card_files.grid(row=1, column=1, rowspan=2, sticky="nsew", padx=(0, int(5 * s)))
 
         # ---- 右列下：上传队列 ----
-        card_up = Card(body, "上传队列", s)
+        card_up = Card(body, t("上传队列"), s)
         card_up.grid(row=2, column=2, sticky="nsew")
 
         self._build_job_card(card_job)
@@ -1717,7 +2000,7 @@ class App(tk.Tk):
 
         row0 = tk.Frame(body, bg=THEME["card"])
         row0.pack(fill="x", padx=pad, pady=(int(8 * s), 0))
-        tk.Label(row0, text="WiFi", bg=THEME["card"], fg=THEME["text_dim"],
+        tk.Label(row0, text=t("WiFi"), bg=THEME["card"], fg=THEME["text_dim"],
                  font=(FONT, 9), width=4, anchor="w").pack(side="left")
         self.lbl_wifi_cur = tk.Label(row0, text="—", bg=THEME["card"], fg=THEME["text"],
                                      font=(FONT, 9), anchor="w")
@@ -1726,7 +2009,7 @@ class App(tk.Tk):
         row1 = tk.Frame(body, bg=THEME["card"])
         row1.pack(fill="x", padx=pad, pady=(int(6 * s), 0))
         self.btn_wifi = tk.Menubutton(
-            row1, text="选择 ▾", bg=THEME["row"], fg=THEME["text"],
+            row1, text=t("选择 ▾"), bg=THEME["row"], fg=THEME["text"],
             activebackground=THEME["btn"], activeforeground=THEME["text"],
             relief="flat", bd=0, highlightthickness=1,
             highlightbackground=THEME["line"], highlightcolor=THEME["accent"],
@@ -1738,7 +2021,7 @@ class App(tk.Tk):
                                  relief="flat", activeborderwidth=0)
         self.btn_wifi.configure(menu=self.menu_wifi)
         self.btn_wifi.pack(side="left", fill="x", expand=True)
-        RoundButton(row1, text="扫描", width=52, height=26, s=s, font_size=9,
+        RoundButton(row1, text=t("扫描"), width=52, height=26, s=s, font_size=9,
                     command=self._scan_wifi).pack(side="left", padx=(int(6 * s), 0))
 
         row2 = tk.Frame(body, bg=THEME["card"])
@@ -1748,7 +2031,7 @@ class App(tk.Tk):
                                 highlightthickness=1, highlightbackground=THEME["line"],
                                 highlightcolor=THEME["accent"], font=(FONT, 9), width=8)
         self.ent_pwd.pack(side="left", fill="x", expand=True, ipady=int(4 * s))
-        self.btn_wifi_connect = RoundButton(row2, text="连接", width=52, height=26, s=s,
+        self.btn_wifi_connect = RoundButton(row2, text=t("连接"), width=52, height=26, s=s,
                                             font_size=9, fill=THEME["accent"],
                                             hover=THEME["accent_hi"],
                                             command=self._connect_wifi)
@@ -1756,7 +2039,7 @@ class App(tk.Tk):
 
         row3 = tk.Frame(body, bg=THEME["card"])
         row3.pack(fill="x", padx=pad, pady=(int(6 * s), int(8 * s)))
-        tk.Label(row3, text="网线", bg=THEME["card"], fg=THEME["text_dim"],
+        tk.Label(row3, text=t("网线"), bg=THEME["card"], fg=THEME["text_dim"],
                  font=(FONT, 9), width=4, anchor="w").pack(side="left")
         self.lbl_eth = tk.Label(row3, text="—", bg=THEME["card"], fg=THEME["text_dim"],
                                 font=(FONT, 9), anchor="w")
@@ -1772,16 +2055,16 @@ class App(tk.Tk):
         row0.pack(fill="x", padx=pad, pady=(int(9 * s), 0))
         row0.columnconfigure(0, weight=1, uniform="act")
         row0.columnconfigure(1, weight=1, uniform="act")
-        self.btn_pause = RoundButton(row0, text="⏸  暂停", height=30, s=s,
+        self.btn_pause = RoundButton(row0, text=t("⏸  暂停"), height=30, s=s,
                                      command=self._toggle_pause)
         self.btn_pause.grid(row=0, column=0, sticky="ew", padx=(0, int(4 * s)))
-        self.btn_stop = RoundButton(row0, text="■  停止打印", height=30, s=s,
+        self.btn_stop = RoundButton(row0, text=t("■  停止打印"), height=30, s=s,
                                     command=self._stop_print)
         self.btn_stop.grid(row=0, column=1, sticky="ew", padx=(int(4 * s), 0))
 
         rowz = tk.Frame(body, bg=THEME["card"])
         rowz.pack(fill="x", padx=pad, pady=(int(10 * s), int(4 * s)))
-        tk.Label(rowz, text="Z 轴", bg=THEME["card"], fg=THEME["text_dim"],
+        tk.Label(rowz, text=t("Z 轴"), bg=THEME["card"], fg=THEME["text_dim"],
                  font=(FONT, 9), anchor="w").pack(side="left")
         self.lbl_ctl_hint = tk.Label(rowz, text="", bg=THEME["card"], fg=THEME["warn"],
                                      font=(FONT, 8), anchor="e")
@@ -1800,28 +2083,28 @@ class App(tk.Tk):
                         padx=(int(2 * s), int(2 * s)), pady=(0, int(4 * s)))
                 self.z_buttons.append(bt)
 
-        self.btn_home = RoundButton(body, text="归位", height=30, s=s, font_size=9,
+        self.btn_home = RoundButton(body, text=t("归位"), height=30, s=s, font_size=9,
                                     command=self._printer_home)
         self.btn_home.pack(fill="x", padx=pad, pady=(int(2 * s), int(9 * s)))
 
     def _build_files_card(self, card):
         s = self.s
         self.tree_files = self._make_tree(
-            card.body, (("name", "名称", 210, True), ("size", "大小", 76, False),
-                        ("date", "修改时间", 120, False)))
+            card.body, (("name", t("名称"), 210, True), ("size", t("大小"), 76, False),
+                        ("date", t("修改时间"), 120, False)))
         bar = tk.Frame(card.body, bg=THEME["card"])
         bar.pack(side="bottom", fill="x", padx=int(10 * s), pady=(0, int(10 * s)))
-        RoundButton(bar, text="删除选中", width=104, height=32, s=s,
+        RoundButton(bar, text=t("删除选中"), width=104, height=32, s=s,
                     command=self._delete_selected).pack(side="left", padx=(0, int(8 * s)))
-        RoundButton(bar, text="刷新", width=78, height=32, s=s,
+        RoundButton(bar, text=t("刷新"), width=78, height=32, s=s,
                     command=self._refresh_files).pack(side="left", padx=(0, int(8 * s)))
-        RoundButton(bar, text="开始打印", width=96, height=32, s=s,
+        RoundButton(bar, text=t("开始打印"), width=96, height=32, s=s,
                     fill=THEME["accent"], hover=THEME["accent_hi"],
                     command=self._start_print).pack(side="right", padx=(int(8 * s), 0))
 
     def _build_upload_card(self, card):
         s = self.s
-        self.lbl_pb = tk.Label(card.body, text="就绪", bg=THEME["card"], fg=THEME["text_dim"],
+        self.lbl_pb = tk.Label(card.body, text=t("就绪"), bg=THEME["card"], fg=THEME["text_dim"],
                                font=(FONT, 8), anchor="w")
         self.lbl_pb.pack(side="bottom", fill="x", padx=int(12 * s), pady=(0, int(8 * s)))
 
@@ -1832,18 +2115,18 @@ class App(tk.Tk):
 
         bar = tk.Frame(card.body, bg=THEME["card"])
         bar.pack(side="bottom", fill="x", padx=int(10 * s), pady=(0, int(8 * s)))
-        RoundButton(bar, text="选择 .cws 文件", height=32, s=s,
+        RoundButton(bar, text=t("选择 .cws 文件"), height=32, s=s,
                     command=self._pick_files).pack(side="left", padx=(0, int(8 * s)))
-        RoundButton(bar, text="清空", width=64, height=32, s=s,
+        RoundButton(bar, text=t("清空"), width=64, height=32, s=s,
                     command=self._clear_queue).pack(side="left")
-        self.btn_upload = RoundButton(bar, text="开始上传", width=90, height=32, s=s,
+        self.btn_upload = RoundButton(bar, text=t("开始上传"), width=90, height=32, s=s,
                                       fill=THEME["accent"], hover=THEME["accent_hi"],
                                       command=self._start_upload)
         self.btn_upload.pack(side="right")
 
         self.tree_queue = self._make_tree(
-            card.body, (("file", "文件", 140, True), ("size", "大小", 62, False),
-                        ("state", "状态", 100, False)), height=4)
+            card.body, (("file", t("文件"), 140, True), ("size", t("大小"), 62, False),
+                        ("state", t("状态"), 100, False)), height=4)
 
     def _build_info_card(self, card):
         """两列 grid：左列标签按实际文字宽度，右列数值，避免固定 width 把冒号截掉。"""
@@ -1856,7 +2139,7 @@ class App(tk.Tk):
         rows = (("model", "型号"), ("sn", "序列号"), ("ip", "IP"),
                 ("port", "端口"), ("lift", "Z 系数"), ("state", "状态"))
         for r, (key, title) in enumerate(rows):
-            tk.Label(box, text=title + "：", bg=THEME["card"], fg=THEME["text_dim"],
+            tk.Label(box, text=t(title) + "：", bg=THEME["card"], fg=THEME["text_dim"],
                      font=(FONT, 9), anchor="w").grid(
                 row=r, column=0, sticky="w", pady=int(4 * s))
             val = tk.Label(box, text="—", bg=THEME["card"], fg=THEME["text"],
@@ -1887,7 +2170,7 @@ class App(tk.Tk):
             row.destroy()
         self.printer_rows = []
         if not self.cfg["printers"]:
-            hint = tk.Label(self.rows_box, text="还没有打印机\n点下面「添加」填 IP",
+            hint = tk.Label(self.rows_box, text=t("还没有打印机\n点下面「添加」填 IP"),
                             bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 9),
                             anchor="w", justify="left")
             hint.pack(fill="x", pady=(int(2 * self.s), int(4 * self.s)))
@@ -1952,7 +2235,7 @@ class App(tk.Tk):
         self.info_val["port"].configure(text=str(entry.get("port", DEFAULT_PORT)))
         scale = float(entry.get("lift_scale", 1.0))
         self.info_val["lift"].configure(
-            text="%g（默认）" % scale if scale == 1.0 else "%g（已校准）" % scale)
+            text=t("%g（默认）") % scale if scale == 1.0 else t("%g（已校准）") % scale)
 
     def _set_conn(self, text, color):
         self.info_val["state"].configure(text=text, fg=color)
@@ -1968,7 +2251,7 @@ class App(tk.Tk):
         self.printer = Printer(entry["ip"], entry.get("port", DEFAULT_PORT),
                                entry.get("lift_scale", 1.0))
         self._render_info()
-        self._set_conn("连接中…", THEME["warn"])
+        self._set_conn(t("连接中…"), THEME["warn"])
         self._active_job_id = None
         self.tree_files.delete(*self.tree_files.get_children())
         self._apply_job(None)
@@ -1989,7 +2272,7 @@ class App(tk.Tk):
         self._apply_job(None)
         for lbl in self.info_val.values():
             lbl.configure(text="—")
-        self.info_val["state"].configure(text="未添加打印机", fg=THEME["text_dim"])
+        self.info_val["state"].configure(text=t("未添加打印机"), fg=THEME["text_dim"])
         self._update_control_state()
 
     def _probe_worker(self, gen):
@@ -1999,7 +2282,7 @@ class App(tk.Tk):
             sn = p.sn()
         except Exception as exc:
             if gen == self._gen:
-                self.events.put(("conn", ("连接失败", THEME["err"])))
+                self.events.put(("conn", (t("连接失败"), THEME["err"])))
                 self.events.put(("log", "连接 %s 失败：%s" % (p.ip, exc)))
             return
         if gen != self._gen:
@@ -2008,9 +2291,9 @@ class App(tk.Tk):
         entry["model"] = model
         entry["sn"] = sn
         save_config(self.cfg)
-        self.events.put(("conn", ("已连接", THEME["ok"])))
+        self.events.put(("conn", (t("已连接"), THEME["ok"])))
         self.events.put(("printer_info", (model, sn)))
-        self.events.put(("log", "已连接 %s — %s / %s" % (p.ip, model, sn)))
+        self.events.put(("log", t("已连接 %s — %s / %s") % (p.ip, model, sn)))
         self._refresh_files(gen)
         self._refresh_jobs(gen)
         self._refresh_network(gen)
@@ -2227,7 +2510,7 @@ class App(tk.Tk):
         self.queue_files = []
         self._render_queue()
         self.bar_up.set(0)
-        self.lbl_pb.configure(text="就绪")
+        self.lbl_pb.configure(text=t("就绪"))
 
     def _start_upload(self):
         if self.busy:
@@ -2391,9 +2674,9 @@ class App(tk.Tk):
         printing = bool(self._printing)
         has = self.printer is not None
         if printing:
-            self.btn_pause.set_text("▶  继续" if self._paused else "⏸  暂停")
+            self.btn_pause.set_text(t("▶  继续") if self._paused else t("⏸  暂停"))
         else:
-            self.btn_pause.set_text("⏸  暂停")
+            self.btn_pause.set_text(t("⏸  暂停"))
         self.btn_pause.set_enabled(has and printing)
         self.btn_stop.set_enabled(has and printing)
         for b in self.z_buttons:
@@ -2404,8 +2687,8 @@ class App(tk.Tk):
         if hasattr(self, "btn_print"):
             self.btn_print.set_enabled(has and not printing)
         self.lbl_ctl_hint.configure(
-            text=("打印中已锁定" if printing else
-                  ("未连接打印机" if not has else "")))
+            text=(t("打印中已锁定") if printing else
+                  (t("未连接打印机") if not has else "")))
 
     @staticmethod
     def _scrub(text, secret):
@@ -2537,7 +2820,7 @@ class App(tk.Tk):
         self._job_id = info.get("id") if info else None
         self._update_control_state()
         if not info:
-            self.pill_state.set("未连接", THEME["text_dim"])
+            self.pill_state.set(t("未连接"), THEME["text_dim"])
             self.lbl_job_name.configure(text="—")
             self.lbl_layers.configure(text="")
             self.lbl_elapsed.configure(text="")
@@ -2549,17 +2832,17 @@ class App(tk.Tk):
         active = info.get("active")
         pct = info.get("pct") or 0
         if active:
-            self.pill_state.set("打印中", THEME["accent"])
-            self.lbl_elapsed.configure(text="已用 " + info["elapsed"])
-            remain = "剩余 " + info["remain"]
+            self.pill_state.set(t("打印中"), THEME["accent"])
+            self.lbl_elapsed.configure(text="%s %s" % (t("已用"), info["elapsed"]))
+            remain = "%s %s" % (t("剩余"), info["remain"])
             if info.get("eta"):
-                remain += "　预计 %s 完成" % info["eta"]
+                remain += "　" + t("预计 %s 完成") % info["eta"]
             self.lbl_remain_bar.configure(text=remain)
             self.lbl_pct.configure(text="%.1f%%" % pct)
-            self.lbl_layers.configure(text=info["layers"] + " 层")
+            self.lbl_layers.configure(text="%s %s" % (info["layers"], t("层")))
             self.lbl_params.configure(text=info.get("params") or "")
         else:
-            self.pill_state.set("空闲", THEME["text_dim"])
+            self.pill_state.set(t("空闲"), THEME["text_dim"])
             last = max(self.history.values(),
                        key=lambda r: r.get("end") or r.get("begin") or 0,
                        default=None)
@@ -2571,7 +2854,7 @@ class App(tk.Tk):
             self.lbl_elapsed.configure(text=info.get("state", ""))
             self.lbl_remain_bar.configure(text="")
             self.lbl_pct.configure(text="")
-            self.lbl_layers.configure(text=info["layers"] + " 层")
+            self.lbl_layers.configure(text="%s %s" % (info["layers"], t("层")))
         self.lbl_job_name.configure(text=info["name"])
         self.bar_job.set(pct if active else 0)
 
@@ -2586,7 +2869,7 @@ class App(tk.Tk):
         if dhcp or static:
             self.lbl_eth.configure(text=dhcp or static, fg=THEME["text"])
         elif "ipEth0Dhcp" in eth:
-            self.lbl_eth.configure(text="未配置", fg=THEME["text_dim"])
+            self.lbl_eth.configure(text=t("未配置"), fg=THEME["text_dim"])
         else:
             self.lbl_eth.configure(text="—", fg=THEME["text_dim"])
 
@@ -2643,7 +2926,7 @@ class App(tk.Tk):
     # ---------------- 完成通知 ----------------
     def _sync_notify_btn(self):
         if hasattr(self, "btn_notify"):
-            self.btn_notify.set_text("通知 开" if self._notify_on else "通知 关", width=82)
+            self.btn_notify.set_text(t("通知 开") if self._notify_on else t("通知 关"), width=88)
 
     def _toggle_notify(self):
         self._notify_on = not self._notify_on
@@ -2775,6 +3058,30 @@ class App(tk.Tk):
     def _show_about(self):
         AboutWindow(self, self.s, DATA_DIR)
 
+    def switch_language(self, code):
+        """切换界面语言：存进配置后重启自身，不做到处打补丁的热切换。"""
+        if (self.cfg.get("lang") or "zh") == code:
+            return
+        self.cfg["lang"] = code
+        save_config(self.cfg)
+        self._restart()
+
+    def _restart(self):
+        for win in (self.log_win, self.hist_win):
+            try:
+                if win and win.winfo_exists():
+                    win.destroy()
+            except Exception:
+                pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
+        try:
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+        except Exception:
+            os._exit(0)
+
     def _on_close(self):
         self._gen += 1
         if self.log_win and self.log_win.winfo_exists():
@@ -2812,7 +3119,7 @@ class AboutWindow(tk.Toplevel):
         self.title("关于 NovaUploader")
         self.configure(bg=THEME["bg"])
         self.resizable(False, False)
-        self._win_w, self._win_h = int(452 * s), int(322 * s)
+        self._win_w = int(452 * s)
         try:
             self.transient(master)
             apply_dark_titlebar(self)
@@ -2829,21 +3136,36 @@ class AboutWindow(tk.Toplevel):
         tk.Label(box, text="v%s" % APP_VERSION, bg=THEME["card"], fg=THEME["accent"],
                  font=(FONT, 10)).pack(anchor="w", padx=int(18 * s))
         tk.Label(box,
-                 text="Nova3D 光固化树脂打印机的第三方桌面端工具。\n"
-                      "直接连接打印机自带的 8081 接口，不经过厂商云端，也不需要登录。",
+                 text=t("Nova3D 光固化树脂打印机的第三方桌面端工具。\n"
+                        "直接连接打印机自带的 8081 接口，不经过厂商云端，也不需要登录。"),
                  bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 9),
                  justify="left").pack(anchor="w", padx=int(18 * s),
                                       pady=(int(12 * s), int(4 * s)))
 
-        self._row(box, s, "项目主页",
+        self._row(box, s, t("项目主页"),
                   "github.com/Rechalliberalexmoll/nova-uploader",
                   "https://github.com/Rechalliberalexmoll/nova-uploader")
-        self._row(box, s, "数据目录", data_dir, data_dir)
+        self._row(box, s, t("数据目录"), data_dir, data_dir)
 
-        tk.Label(box, text="MIT 许可　·　日志只存在内存，除打印机外不上传任何数据",
+        lang = tk.Frame(box, bg=THEME["card"])
+        lang.pack(fill="x", padx=int(18 * s), pady=(int(12 * s), 0))
+        tk.Label(lang, text=t("语言"), bg=THEME["card"], fg=THEME["text_dim"],
+                 font=(FONT, 9)).pack(side="left", padx=(0, int(8 * s)))
+        cur = (getattr(master, "cfg", {}) or {}).get("lang") or "zh"
+        for code, label in LANG_ITEMS:
+            on = (code == cur)
+            RoundButton(lang, text=label, width=62, height=26, s=s, font_size=9,
+                        fill=THEME["accent"] if on else THEME["btn"],
+                        hover=THEME["accent_hi"] if on else THEME["btn_hover"],
+                        command=lambda c=code: master.switch_language(c)
+                        ).pack(side="left", padx=(0, int(4 * s)))
+
+        tk.Label(box, text=t("MIT 许可　·　日志只存在内存，除打印机外不上传任何数据"),
                  bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 8)).pack(
             anchor="w", padx=int(18 * s), pady=(int(14 * s), int(16 * s)))
 
+        self.update_idletasks()
+        self._win_h = max(int(322 * s), self.winfo_reqheight())
         center_window(self, master, self._win_w, self._win_h)
 
     def _row(self, parent, s, label, shown, target):
@@ -2881,10 +3203,10 @@ class HistoryWindow(tk.Toplevel):
 
         head = tk.Frame(self, bg=THEME["bg"])
         head.pack(fill="x", padx=int(10 * s), pady=(int(10 * s), int(6 * s)))
-        tk.Label(head, text="打印机", bg=THEME["bg"], fg=THEME["text_dim"],
+        tk.Label(head, text=t("打印机"), bg=THEME["bg"], fg=THEME["text_dim"],
                  font=(FONT, 9)).pack(side="left", padx=(0, int(8 * s)))
         self.btn_filter = tk.Menubutton(
-            head, text="全部打印机  \u25be", bg=THEME["row"], fg=THEME["text"],
+            head, text=t("全部打印机  \u25be"), bg=THEME["row"], fg=THEME["text"],
             activebackground=THEME["btn"], activeforeground=THEME["text"],
             relief="flat", anchor="w", font=(FONT, 9), cursor="hand2",
             padx=int(8 * s), pady=int(3 * s))
@@ -2916,9 +3238,9 @@ class HistoryWindow(tk.Toplevel):
 
         bar = tk.Frame(self, bg=THEME["bg"])
         bar.pack(fill="x", padx=int(10 * s), pady=int(10 * s))
-        tk.Label(bar, text="数据目录：%s" % DATA_DIR, bg=THEME["bg"],
+        tk.Label(bar, text=t("数据目录：%s") % DATA_DIR, bg=THEME["bg"],
                  fg=THEME["text_dim"], font=(FONT, 8), anchor="w").pack(side="left")
-        RoundButton(bar, text="清空历史", width=90, height=26, s=s, font_size=9,
+        RoundButton(bar, text=t("清空历史"), width=90, height=26, s=s, font_size=9,
                     command=master._clear_history).pack(side="right")
 
         self.refresh(records)
@@ -2980,7 +3302,7 @@ class HistoryWindow(tk.Toplevel):
                 fmt_duration(elapsed / 1000.0) if elapsed else "\u2014",
                 ("%.1f 秒" % (avg / 1000.0)) if avg else "\u2014",
             ))
-        self.lbl_count.configure(text="共 %d 条" % len(rows))
+        self.lbl_count.configure(text=t("共 %d 条") % len(rows))
 
 
 def main():

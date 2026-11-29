@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -51,7 +52,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.1"
+APP_VERSION = "0.8.2"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -3253,6 +3254,12 @@ class App(tk.Tk):
         self._restart()
 
     def _restart(self):
+        """重启自身让语言生效。
+
+        不能用 os.execv：Windows 下 onefile 的 bootloader 会把它当成子进程，
+        当前进程退出时清掉 _MEI 临时目录，新进程随即找不到 base_library.zip。
+        必须另起一个进程，再让当前进程退出，两边各用各自的解包目录。
+        """
         for win in (self.log_win, self.hist_win):
             try:
                 if win and win.winfo_exists():
@@ -3263,10 +3270,17 @@ class App(tk.Tk):
             self.destroy()
         except Exception:
             pass
+        # 新进程必须重新解包：PyInstaller 用这些环境变量把解包目录传给子进程，
+        # 继承下去会让它跳过解包、直接引用即将被删掉的旧 _MEI 目录。
+        env = dict(os.environ)
+        for key in ("_MEIPASS", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR",
+                    "_PYI_PARENT_PROCESS_LEVEL", "_PYI_ARCHIVE_FILE"):
+            env.pop(key, None)
         try:
-            os.execv(sys.executable, [sys.executable] + sys.argv)
+            subprocess.Popen([sys.executable] + sys.argv, env=env)
         except Exception:
-            os._exit(0)
+            pass
+        os._exit(0)
 
     def _on_close(self):
         self._gen += 1

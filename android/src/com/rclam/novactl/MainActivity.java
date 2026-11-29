@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.8.10";
+    private static final String APP_VERSION = "0.8.11";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
@@ -106,7 +106,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        SharedPreferences pref = getSharedPreferences("nova", MODE_PRIVATE);
+        T.init(pref);
         setContentView(R.layout.activity_main);
+        applyStaticText();
 
         etIp = (EditText) findViewById(R.id.etIp);
         tvConn = (TextView) findViewById(R.id.tvConn);
@@ -147,7 +150,7 @@ public class MainActivity extends Activity {
         etIp.setText(ip);
         notifyOn = sp.getBoolean("notify", true);
         updateNotifyBtn();
-        addLog("应用启动 v" + APP_VERSION);
+        addLog(T.t("应用启动 v") + APP_VERSION);
         requestNotifyPermission();
 
         findViewById(R.id.btnSave).setOnClickListener(new View.OnClickListener() {
@@ -155,7 +158,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 String v2 = etIp.getText().toString().trim();
                 if (!v2.matches("\\d{1,3}(\\.\\d{1,3}){3}")) {
-                    toast("IP 格式不正确，应形如 192.168.1.100");
+                    toast(T.t("IP 格式不正确，应形如 192.168.1.100"));
                     return;
                 }
                 ip = v2;
@@ -163,8 +166,8 @@ public class MainActivity extends Activity {
                         .putString("ip", ip).apply();
                 lastFileSig = "";
                 lastConnLog = "";
-                addLog("打印机地址改为 " + ip);
-                toast("已保存");
+                addLog(T.t("打印机地址改为 ") + ip);
+                toast(T.t("已保存"));
                 ui.removeCallbacks(pollTick);
                 ui.post(pollTick);
             }
@@ -175,7 +178,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 // 立即重新拉取：清掉文件签名并重置轮询，不等下一个 3 秒周期
                 lastFileSig = "";
-                tvConn.setText("刷新中…");
+                tvConn.setText(T.t("刷新中…"));
                 tvConn.setTextColor(colorOf(R.color.text_dim));
                 ui.removeCallbacks(pollTick);
                 ui.post(pollTick);
@@ -186,7 +189,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (jobId == null) return;
-                fire(base() + "/job/toggle/" + jobId, paused ? "继续打印" : "暂停打印");
+                fire(base() + "/job/toggle/" + jobId, paused ? T.t("继续打印") : T.t("暂停打印"));
             }
         });
 
@@ -195,15 +198,15 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 if (jobId == null) return;
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("停止打印")
-                        .setMessage("将立即停止当前打印任务。\n\n停止后无法恢复，已打印的部分只能报废。\n\n确定吗？")
-                        .setPositiveButton("确定停止", new DialogInterface.OnClickListener() {
+                        .setTitle(T.t("停止打印"))
+                        .setMessage(T.t("将立即停止当前打印任务。\n\n停止后无法恢复，已打印的部分只能报废。\n\n确定吗？"))
+                        .setPositiveButton(T.t("确定停止"), new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface d, int w) {
-                                fire(base() + "/job/stop/" + jobId, "停止打印");
+                                fire(base() + "/job/stop/" + jobId, T.t("停止打印"));
                             }
                         })
-                        .setNegativeButton("取消", null)
+                        .setNegativeButton(T.t("取消"), null)
                         .show();
             }
         });
@@ -230,19 +233,19 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (printing) {
-                    toast("打印中不能归位");
+                    toast(T.t("打印中不能归位"));
                     return;
                 }
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("Z 轴归位")
-                        .setMessage("Z 轴将回到原点，移动幅度较大。\n请确认平台上方没有干涉、料槽已取下。\n\n确定归位？")
-                        .setPositiveButton("归位", new DialogInterface.OnClickListener() {
+                        .setTitle(T.t("Z 轴归位"))
+                        .setMessage(T.t("Z 轴将回到原点，移动幅度较大。\n请确认平台上方没有干涉、料槽已取下。\n\n确定归位？"))
+                        .setPositiveButton(T.t("归位"), new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface d, int w) {
-                                fire(base() + "/printer/home", "Z 轴归位");
+                                fire(base() + "/printer/home", T.t("Z 轴归位"));
                             }
                         })
-                        .setNegativeButton("取消", null)
+                        .setNegativeButton(T.t("取消"), null)
                         .show();
             }
         });
@@ -254,16 +257,16 @@ public class MainActivity extends Activity {
                 final String f = selectedFile;
                 if (f == null || printing) return;
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("开始打印")
-                        .setMessage("将对以下文件开始打印：\n\n" + f
-                                + "\n\n打印机会立即开始工作，确定吗？")
-                        .setPositiveButton("开始打印", new DialogInterface.OnClickListener() {
+                        .setTitle(T.t("开始打印"))
+                        .setMessage(T.t("将对以下文件开始打印：\n\n") + f
+                                + T.t("\n\n打印机会立即开始工作，确定吗？"))
+                        .setPositiveButton(T.t("开始打印"), new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface d, int w) {
-                                fire(base() + "/file/print/" + enc(f), "开始打印 " + f);
+                                fire(base() + "/file/print/" + enc(f), T.t("开始打印 ") + f);
                             }
                         })
-                        .setNegativeButton("取消", null)
+                        .setNegativeButton(T.t("取消"), null)
                         .show();
             }
         });
@@ -276,7 +279,7 @@ public class MainActivity extends Activity {
                 getSharedPreferences("nova", MODE_PRIVATE).edit()
                         .putBoolean("notify", notifyOn).apply();
                 updateNotifyBtn();
-                addLog("通知" + (notifyOn ? "开启" : "关闭"));
+                addLog(T.t(notifyOn ? "通知 开" : "通知 关"));
                 if (notifyOn) requestNotifyPermission();
             }
         });
@@ -335,6 +338,36 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /** layout 里写死的中文在这里按语言覆盖一遍。 */
+    private void applyStaticText() {
+        setTextOf(R.id.tvZTitle, "Z 轴");
+        setTextOf(R.id.tvZHmm, "单位为毫米（已实机测量），打印中自动锁定");
+        setTextOf(R.id.tvFilesTitle, "文件列表");
+        setTextOf(R.id.btnHome, "归位");
+        setTextOf(R.id.btnPrint, "开始打印所选文件");
+        setTextOf(R.id.tvFoot, "直连打印机 8081 接口，不经过云端");
+        setTextOf(R.id.btnSave, "保存");
+        setTextOf(R.id.btnRefresh, "刷新");
+        setTextOf(R.id.btnStop, "停止打印");
+        setTextOf(R.id.btnLog, "日志");
+        setTextOf(R.id.btnAbout, "关于");
+        setTextOf(R.id.tvHistoryTitle, "打印历史");
+        try {
+            etIp.setHint(T.t("打印机 IP，例如 192.168.1.100"));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void setTextOf(int id, String key) {
+        try {
+            TextView tv = (TextView) findViewById(id);
+            if (tv != null) {
+                tv.setText(T.t(key));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     // ---------------- 日志与通知 ----------------
 
     private void addLog(String text) {
@@ -352,29 +385,67 @@ public class MainActivity extends Activity {
         synchronized (logs) {
             logs.clear();
         }
-        addLog("日志已清空");
+        addLog(T.t("日志已清空"));
     }
 
     private void showAbout() {
-        String text = "版本 v" + APP_VERSION + "\n\n"
-                + "Nova3D 光固化树脂打印机的第三方安卓工具。\n"
-                + "手机直接连接打印机自带的 8081 接口，不经过电脑，也不经过厂商云端。\n\n"
+        String text = T.t("版本 v") + APP_VERSION + "\n\n"
+                + T.t("Nova3D 光固化树脂打印机的第三方安卓工具。\n")
+                + T.t("手机直接连接打印机自带的 8081 接口，不经过电脑，也不经过厂商云端。\n\n")
                 + "github.com/Rechalliberalexmoll/nova-uploader\n\n"
-                + "MIT 许可　·　日志只存在内存，除打印机外不上传任何数据";
+                + T.t("MIT 许可　·　日志只存在内存，除打印机外不上传任何数据");
         new AlertDialog.Builder(this)
-                .setTitle("关于 Nova 打印机")
+                .setTitle(T.t("关于 Nova 打印机"))
                 .setMessage(text)
-                .setPositiveButton("关闭", null)
-                .setNeutralButton("打开项目主页", new DialogInterface.OnClickListener() {
+                .setPositiveButton(T.t("关闭"), null)
+                .setNeutralButton(T.t("打开项目主页"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         openRepo();
+                    }
+                })
+                .setNegativeButton(T.t("语言"), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        showLanguagePicker();
                     }
                 })
                 .show();
     }
 
     /** 打开仓库地址；国产系统常拦截外链跳转，所以先把地址放进剪贴板。 */
+    /** 选语言：存进配置后 recreate，整屏按新语言重建。 */
+    private void showLanguagePicker() {
+        final String[] names = {"中文", "日本語", "English"};
+        final String[] codes = {"zh", "ja", "en"};
+        int cur = 0;
+        for (int i = 0; i < codes.length; i++) {
+            if (codes[i].equals(T.lang())) {
+                cur = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(T.t("语言"))
+                .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        d.dismiss();
+                        switchLang(codes[which]);
+                    }
+                })
+                .setNegativeButton(T.t("取消"), null)
+                .show();
+    }
+
+    private void switchLang(String code) {
+        if (code.equals(T.lang())) {
+            return;
+        }
+        getSharedPreferences("nova", MODE_PRIVATE).edit()
+                .putString("lang", code).apply();
+        recreate();
+    }
+
     private void openRepo() {
         try {
             android.content.ClipboardManager cm = (android.content.ClipboardManager)
@@ -386,12 +457,12 @@ public class MainActivity extends Activity {
             // 用选择器而不是直接 startActivity：国产系统会拦「链式跳转」，
             // 让用户明确点一次应用，才不会被静默拦掉
             Intent view = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(REPO_URL));
-            startActivity(Intent.createChooser(view, "打开项目主页"));
-            addLog("已请求打开项目主页（地址同时复制到剪贴板）");
-            toast("地址已复制到剪贴板");
+            startActivity(Intent.createChooser(view, T.t("打开项目主页")));
+            addLog(T.t("已请求打开项目主页（地址同时复制到剪贴板）"));
+            toast(T.t("地址已复制到剪贴板"));
         } catch (Exception e) {
-            addLog("没有可用浏览器，地址已复制到剪贴板");
-            toast("地址已复制，粘贴到浏览器即可打开");
+            addLog(T.t("没有可用浏览器，地址已复制到剪贴板"));
+            toast(T.t("地址已复制，粘贴到浏览器即可打开"));
         }
     }
 
@@ -401,7 +472,7 @@ public class MainActivity extends Activity {
         synchronized (logs) {
             count = logs.size();
             if (count == 0) {
-                body = "暂无日志";
+                body = T.t("暂无日志");
             } else {
                 StringBuilder sb = new StringBuilder();
                 for (int i = count - 1; i >= 0; i--) {
@@ -427,10 +498,10 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(20 * lines + 26)));
 
         new AlertDialog.Builder(this)
-                .setTitle("运行日志（" + count + " 条）")
+                .setTitle(T.t("运行日志（") + count + T.t(" 条）"))
                 .setView(sv)
-                .setPositiveButton("关闭", null)
-                .setNeutralButton("清空", new DialogInterface.OnClickListener() {
+                .setPositiveButton(T.t("关闭"), null)
+                .setNeutralButton(T.t("清空"), new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         clearLog();
@@ -440,7 +511,7 @@ public class MainActivity extends Activity {
     }
 
     private void updateNotifyBtn() {
-        btnNotify.setText(notifyOn ? R.string.notify_on : R.string.notify_off);
+        btnNotify.setText(T.t(notifyOn ? "通知 开" : "通知 关"));
         btnNotify.setTextColor(colorOf(notifyOn ? R.color.ok : R.color.text_dim));
     }
 
@@ -456,7 +527,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(code, perms, granted);
         if (code == REQ_NOTIFY) {
             boolean ok = granted.length > 0 && granted[0] == PackageManager.PERMISSION_GRANTED;
-            addLog(ok ? "通知权限已授予" : "通知权限被拒绝，打印完成时不会提醒");
+            addLog(ok ? T.t("通知权限已授予") : T.t("通知权限被拒绝，打印完成时不会提醒"));
         }
     }
 
@@ -464,22 +535,22 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "打印任务",
+            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, T.t("打印任务"),
                     NotificationManager.IMPORTANCE_DEFAULT);
-            ch.setDescription("打印完成提醒");
+            ch.setDescription(T.t("打印完成提醒"));
             nm.createNotificationChannel(ch);
         }
     }
 
     private void notifyDone(String job) {
         if (!notifyOn) {
-            addLog("通知已关闭，跳过打印完成提醒");
+            addLog(T.t("通知已关闭，跳过打印完成提醒"));
             return;
         }
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
-            addLog("缺少通知权限，未发送提醒");
+            addLog(T.t("缺少通知权限，未发送提醒"));
             return;
         }
         try {
@@ -491,15 +562,15 @@ public class MainActivity extends Activity {
                     ? new Notification.Builder(this, CHANNEL_ID)
                     : new Notification.Builder(this);
             b.setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle("打印完成")
-                    .setContentText(job.length() > 0 ? job : "任务已结束")
+                    .setContentTitle(T.t("打印完成"))
+                    .setContentText(job.length() > 0 ? job : T.t("任务已结束"))
                     .setAutoCancel(true)
                     .setContentIntent(pi);
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             nm.notify(NOTIFY_ID, b.build());
-            addLog("已发送通知：打印完成 " + job);
+            addLog(T.t("已发送通知：打印完成 ") + job);
         } catch (Exception e) {
-            addLog("通知发送失败：" + shortErr(e));
+            addLog(T.t("通知发送失败：") + shortErr(e));
         }
     }
 
@@ -507,17 +578,17 @@ public class MainActivity extends Activity {
     private void trackEvents(Ui u) {
         if (!u.conn.equals(lastConnLog)) {
             lastConnLog = u.conn;
-            addLog("已连接".equals(u.conn) ? "已连接：" + u.dev : u.conn);
+            addLog(T.t("已连接").equals(u.conn) ? T.t("已连接：") + u.dev : u.conn);
         }
         if (u.printing && !lastPrinting) {
             lastJobName = u.job;
-            addLog("开始打印：" + u.job);
+            addLog(T.t("开始打印：") + u.job);
         } else if (u.printing && u.paused && !lastPaused) {
-            addLog("已暂停打印：" + lastJobName);
+            addLog(T.t("已暂停打印：") + lastJobName);
         } else if (u.printing && !u.paused && lastPaused) {
-            addLog("已继续打印：" + lastJobName);
+            addLog(T.t("已继续打印：") + lastJobName);
         } else if (!u.printing && lastPrinting) {
-            addLog("打印结束：" + lastJobName);
+            addLog(T.t("打印结束：") + lastJobName);
             notifyDone(lastJobName);
         }
         lastPrinting = u.printing;
@@ -549,14 +620,14 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 failStreak++;
                 tmp = new Ui();
-                tmp.conn = "连接失败：" + humanErr(e);
+                tmp.conn = T.t("连接失败：") + humanErr(e);
                 tmp.connColor = colorOf(R.color.err);
-                tmp.dev = ip.isEmpty() ? "请先填写打印机 IP" : ip;
+                tmp.dev = ip.isEmpty() ? T.t("请先填写打印机 IP") : ip;
                 // 连接断了不要清空打印状态，否则按钮会在打印中解锁
                 tmp.printing = printing;
                 tmp.paused = paused;
                 tmp.jobId = jobId;
-                tmp.pill = "未连接";
+                tmp.pill = T.t("未连接");
                 tmp.pillColor = colorOf(R.color.err);
                 tmp.job = lastDev;
                 tmp.files = null;
@@ -575,10 +646,10 @@ public class MainActivity extends Activity {
     };
 
     private static class Ui {
-        String conn = "未连接";
+        String conn = T.t("未连接");
         int connColor = 0;
         String dev = "—";
-        String pill = "未知";
+        String pill = T.t("未知");
         int pillColor = 0;
         String job = "—";
         String layers = "—";
@@ -605,7 +676,7 @@ public class MainActivity extends Activity {
         }
         String jobsRaw = getRetry(base() + "/job/list");
 
-        u.conn = "已连接";
+        u.conn = T.t("已连接");
         u.connColor = colorOf(R.color.ok);
         u.dev = lastDev;
 
@@ -630,34 +701,34 @@ public class MainActivity extends Activity {
             u.printing = true;
             u.paused = isPaused;
             u.jobId = active.optString("id", null);
-            u.pill = isPaused ? "已暂停" : "打印中";
+            u.pill = isPaused ? T.t("已暂停") : T.t("打印中");
             u.pillColor = colorOf(isPaused ? R.color.warn : R.color.accent);
             u.job = active.optString("jobName", "—");
-            u.layers = "层数　" + cur + " / " + total + "　（" + pct + "%）";
+            u.layers = T.t("层数　") + cur + " / " + total + "　（" + pct + "%）";
             u.progress = pct;
             long remainMs = (long) ((total - cur) * avg * 1000);
             String eta = "";
             if (avg > 0 && total > cur) {
-                eta = "　预计 "
+                eta = T.t("　预计 ")
                         + new SimpleDateFormat("HH:mm", Locale.US)
                         .format(new Date(System.currentTimeMillis() + remainMs))
-                        + " 完成";
+                        + T.t(" 完成");
             }
-            u.time = "已用 " + dur(elapsed) + "　　剩余 "
-                    + (avg > 0 ? dur(remainMs) : "计算中…") + eta;
+            u.time = T.t("已用 ") + dur(elapsed) + T.t("　　剩余 ")
+                    + (avg > 0 ? dur(remainMs) : T.t("计算中…")) + eta;
             u.params = paramsLine(active);
         } else {
             u.printing = false;
             u.paused = false;
             u.jobId = null;
-            u.pill = "空闲";
+            u.pill = T.t("空闲");
             u.pillColor = colorOf(R.color.text_dim);
             JSONObject last = lastJob(arr);
             if (last != null) {
                 u.job = last.optString("jobName", "—");
                 int total = last.optInt("totalSlices");
-                u.layers = "共 " + total + " 层";
-                u.time = "上次 " + ts(last.optLong("endPrintTime")) + "　"
+                u.layers = T.t("共 ") + total + T.t(" 层");
+                u.time = T.t("上次 ") + ts(last.optLong("endPrintTime")) + "　"
                         + statusCn(last.optString("status"));
                 u.params = paramsLine(last);
             }
@@ -701,20 +772,20 @@ public class MainActivity extends Activity {
         long curMs = j.optLong("currentSliceTime", 0);
 
         StringBuilder sb = new StringBuilder();
-        if (thick > 0) sb.append("层高 ").append(trim(thick)).append("mm");
+        if (thick > 0) sb.append(T.t("层高 ")).append(trim(thick)).append("mm");
         if (bottomMs > 0 || layerMs > 0) {
             if (sb.length() > 0) sb.append("　·　");
-            sb.append("曝光 底层 ").append(one(bottomMs / 1000.0)).append("s×").append(bottomNum)
-                    .append("层 / 常规 ").append(one(layerMs / 1000.0)).append("s");
+            sb.append(T.t("曝光 底层 ")).append(one(bottomMs / 1000.0)).append("s×").append(bottomNum)
+                    .append(T.t("层 / 常规 ")).append(one(layerMs / 1000.0)).append("s");
         }
         if (liftD > 0 && liftS > 0) {
             if (sb.length() > 0) sb.append("　·　");
-            sb.append("抬升 ").append(trim(liftD)).append("mm @ ")
+            sb.append(T.t("抬升 ")).append(trim(liftD)).append("mm @ ")
                     .append(trim(liftS)).append("mm/min");
         }
         if (curMs > 0) {
             if (sb.length() > 0) sb.append("　·　");
-            sb.append("当前层 ").append(one(curMs / 1000.0)).append("s");
+            sb.append(T.t("当前层 ")).append(one(curMs / 1000.0)).append("s");
         }
         return sb.toString();
     }
@@ -735,7 +806,7 @@ public class MainActivity extends Activity {
                 return tb < ta ? -1 : (tb > ta ? 1 : 0);
             }
         });
-        if (list.isEmpty()) return "打印机上还没有任务记录";
+        if (list.isEmpty()) return T.t("打印机上还没有任务记录");
         StringBuilder sb = new StringBuilder();
         int n = Math.min(10, list.size());
         for (int i = 0; i < n; i++) {
@@ -806,7 +877,7 @@ public class MainActivity extends Activity {
         if (names.isEmpty()) {
             selectedFile = null;
             TextView t = new TextView(this);
-            t.setText("打印机上没有文件");
+            t.setText(T.t("打印机上没有文件"));
             t.setTextColor(colorOf(R.color.text_dim));
             t.setTextSize(12);
             t.setPadding(dp(10), dp(8), dp(10), dp(8));
@@ -859,7 +930,7 @@ public class MainActivity extends Activity {
     private void updateActionState() {
         btnPause.setEnabled(printing);
         btnStop.setEnabled(printing);
-        btnPause.setText(paused ? getString(R.string.resume) : getString(R.string.pause));
+        btnPause.setText(T.t(paused ? "继续" : "暂停"));
         btnPause.setTextColor(colorOf(paused ? R.color.ok : R.color.text));
 
         boolean zOk = !printing;
@@ -867,23 +938,23 @@ public class MainActivity extends Activity {
             zButtons.get(i).setEnabled(zOk);
         }
         btnHome.setEnabled(zOk);
-        tvZHint.setText(printing ? "打印中已锁定" : "");
+        tvZHint.setText(printing ? T.t("打印中已锁定") : "");
 
         btnPrint.setEnabled(!printing && selectedFile != null);
-        tvFileHint.setText(printing ? "打印中，不能起印"
-                : (selectedFile == null ? "未选择" : "已选"));
+        tvFileHint.setText(printing ? T.t("打印中，不能起印")
+                : (selectedFile == null ? T.t("未选择") : T.t("已选")));
     }
 
     // ---------------- 动作 ----------------
 
     private void moveZ(double v) {
         if (printing) {
-            toast("打印中不能移动 Z 轴");
+            toast(T.t("打印中不能移动 Z 轴"));
             return;
         }
         String arrow = v > 0 ? "↑" : "↓";
         fire(base() + "/printer/move/" + fmtVal(v),
-                "Z 轴 " + arrow + trim(Math.abs(v)));
+                T.t("Z 轴 ") + arrow + trim(Math.abs(v)));
     }
 
     private void fire(final String url, final String label) {
@@ -894,7 +965,7 @@ public class MainActivity extends Activity {
                 long deadline = System.currentTimeMillis() + 15000;
                 while (!busy.compareAndSet(false, true)) {
                     if (System.currentTimeMillis() > deadline) {
-                        final String late = label + " → 打印机忙，请稍后重试";
+                        final String late = label + T.t(" → 打印机忙，请稍后重试");
                         addLog(late);
                         ui.post(new Runnable() {
                             @Override
@@ -915,7 +986,7 @@ public class MainActivity extends Activity {
                 try {
                     msg = get(url);
                 } catch (Exception e) {
-                    msg = "失败：" + humanErr(e);
+                    msg = T.t("失败：") + humanErr(e);
                 } finally {
                     busy.set(false);
                 }
@@ -978,19 +1049,19 @@ public class MainActivity extends Activity {
         String m = e.getMessage() == null ? "" : e.getMessage();
         String cls = e.getClass().getSimpleName();
         if (m.contains("ECONNREFUSED") || m.contains("Connection refused")) {
-            return "打印机拒绝连接，请确认地址正确、服务在线";
+            return T.t("打印机拒绝连接，请确认地址正确、服务在线");
         }
         if (cls.contains("ConnectException") || m.contains("failed to connect")) {
-            return "连不上打印机，检查是否同一网络";
+            return T.t("连不上打印机，检查是否同一网络");
         }
         if (cls.contains("SocketTimeout") || m.contains("timed out") || m.contains("timeout")) {
-            return "打印机响应超时";
+            return T.t("打印机响应超时");
         }
         if (cls.contains("UnknownHost")) {
-            return "地址无法解析";
+            return T.t("地址无法解析");
         }
         if (m.startsWith("HTTP ")) {
-            return "打印机返回 " + m.substring(5);
+            return T.t("打印机返回 ") + m.substring(5);
         }
         String s = m.length() > 30 ? m.substring(0, 30) : m;
         return s.length() == 0 ? cls : s;
@@ -1012,7 +1083,7 @@ public class MainActivity extends Activity {
 
     // ---------------- 工具 ----------------
 
-    /** /setting/printerInfo 返回 "型号-序列号"，如 L3130-K40-XXXXXXXXXX。 */
+    /** /setting/printerInfo 返回 T.t("型号-序列号")，如 L3130-K40-XXXXXXXXXX。 */
     private static String prettyDev(String raw) {
         String s = raw == null ? "" : raw.trim();
         if (s.isEmpty()) return "—";
@@ -1052,11 +1123,11 @@ public class MainActivity extends Activity {
 
     /** 接口返回压成单行摘要：成功就显示“成功”，否则截断，避免整包 JSON 刷屏。 */
     private static String summarize(String body) {
-        if (body == null) return "无返回";
+        if (body == null) return T.t("无返回");
         String s = body.trim().replaceAll("\\s+", " ");
-        if (s.length() == 0) return "无返回";
+        if (s.length() == 0) return T.t("无返回");
         if (s.contains("\"response\":true") || s.contains("\"response\": true")) {
-            return "成功";
+            return T.t("成功");
         }
         if (s.length() > 60) s = s.substring(0, 60) + "…";
         return s;
@@ -1083,12 +1154,12 @@ public class MainActivity extends Activity {
 
     private static String statusCn(String s) {
         if (s == null) return "—";
-        if (s.equals("Printing")) return "打印中";
-        if (s.equals("Completed")) return "已完成";
-        if (s.equals("Paused")) return "已暂停";
-        if (s.equals("Cancelled")) return "已取消";
-        if (s.equals("Stopped")) return "已停止";
-        if (s.equals("Preparing")) return "准备中";
+        if (s.equals("Printing")) return T.t("打印中");
+        if (s.equals("Completed")) return T.t("已完成");
+        if (s.equals("Paused")) return T.t("已暂停");
+        if (s.equals("Cancelled")) return T.t("已取消");
+        if (s.equals("Stopped")) return T.t("已停止");
+        if (s.equals("Preparing")) return T.t("准备中");
         return s;
     }
 
@@ -1098,9 +1169,9 @@ public class MainActivity extends Activity {
         long h = s / 3600;
         long m = (s % 3600) / 60;
         long sec = s % 60;
-        if (h > 0) return h + "小时" + (m < 10 ? "0" : "") + m + "分";
-        if (m > 0) return m + "分" + (sec < 10 ? "0" : "") + sec + "秒";
-        return sec + "秒";
+        if (h > 0) return h + T.t("小时") + (m < 10 ? "0" : "") + m + T.t("分");
+        if (m > 0) return m + T.t("分") + (sec < 10 ? "0" : "") + sec + T.t("秒");
+        return sec + T.t("秒");
     }
 
     private static String ts(long ms) {

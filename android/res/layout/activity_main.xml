@@ -216,7 +216,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Z 轴" />
+                    android:id="@+id/tvZTitle"
+                android:text="Z 轴" />
 
                 <TextView
                     android:id="@+id/tvZHint"
@@ -268,6 +269,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:textSize="11sp"
+                android:id="@+id/tvZHmm"
                 android:text="单位为毫米（已实机测量），打印中自动锁定" />
         </LinearLayout>
 
@@ -291,7 +293,8 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="文件列表" />
+                    android:id="@+id/tvFilesTitle"
+                android:text="文件列表" />
 
                 <TextView
                     android:id="@+id/tvFileHint"
@@ -344,6 +347,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:id="@+id/tvHistoryTitle"
                     android:text="@string/history" />
 
                 <TextView
@@ -409,6 +413,6 @@
             android:layout_marginBottom="8dp"
             android:gravity="center"
             android:textSize="11sp"
-            android:text="v0.8.10" />
+            android:text="v0.8.11" />
     </LinearLayout>
 </ScrollView>

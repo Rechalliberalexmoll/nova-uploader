@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-![version](https://img.shields.io/badge/version-0.8.10-blue)
+![version](https://img.shields.io/badge/version-0.8.11-blue)
 ![platform](https://img.shields.io/badge/platform-Windows-blue)
 ![python](https://img.shields.io/badge/python-3.9%2B-3776AB)
 ![license](https://img.shields.io/badge/license-MIT-green)
@@ -131,6 +131,8 @@ The phone talks straight to the printer — no PC in the middle, no vendor cloud
 - **Runtime log** — connection changes, start / pause / resume / finish, Z moves and print actions. Last 300 entries, in memory only, clearable
 - **Slice parameter preview**: double-click a row in the file list or the upload queue. Shows layer height, normal/bottom/transition exposure, lift, resin usage, resolution and build plate, plus an estimated total print time from the layer settings. Values come from the `.cws` header and the firmware offers no download, so the tool caches them into `slices.json` on **successful upload** and on **first view** (keyed by file name, verified by file size) — the parameters stay readable after the original file is gone
 - **Finish notification** — system notification when a job ends, with a toggle; asks for permission on Android 13+
+- **Chinese / English / Japanese** — switch under About → Language; the screen rebuilds immediately
+- **About page** — version, repository link (copies the address and tries to open a browser), language picker
 
 Verified on hardware (Nova3D L3130-K40, firmware 6.0.6): live status, pause / resume, stop, the four Z jog steps plus home, starting a print from the file list, the runtime log, and the finish notification.
 

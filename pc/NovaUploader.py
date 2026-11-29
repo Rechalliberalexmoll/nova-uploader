@@ -50,7 +50,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.7.4"
+APP_VERSION = "0.7.5"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -1205,11 +1205,12 @@ class Card(tk.Frame):
 class PrinterRow(tk.Frame):
     """左侧打印机列表里的一行，选中时整行变强调蓝。"""
 
-    def __init__(self, master, s, on_click):
+    def __init__(self, master, s, on_click, on_double=None):
         page = master.cget("bg")
         super().__init__(master, bg=page, cursor="hand2")
         self.s = s
         self._on_click = on_click
+        self._on_double = on_double
         self._selected = False
         self.radius = max(2, int(6 * s))
         # 圆角底画在用 place 铺满的 Canvas 上，不参与布局
@@ -1224,6 +1225,8 @@ class PrinterRow(tk.Frame):
         self.t2.pack(fill="x", padx=pad, pady=(0, int(8 * s)))
         for w in (self, self.t1, self.t2, self._bgc):
             w.bind("<Button-1>", self._click)
+            if on_double:
+                w.bind("<Double-Button-1>", self._dblclick)
         self.bind("<Configure>", lambda _e: self._paint())
 
     def _paint(self):
@@ -1237,6 +1240,10 @@ class PrinterRow(tk.Frame):
 
     def _click(self, _e):
         self._on_click(self)
+
+    def _dblclick(self, _e):
+        if self._on_double:
+            self._on_double()
 
     def update_text(self, line1, line2, selected):
         self._selected = selected
@@ -1446,6 +1453,32 @@ class AddPrinterDialog(DarkDialog):
         self.destroy()
 
 
+class RenameDialog(DarkDialog):
+    """改显示名：只改本工具里的叫法，不碰打印机本身。"""
+
+    def __init__(self, master, s=None, current=""):
+        super().__init__(master, "重命名打印机", s=s)
+        pad = int(6 * self.s)
+        tk.Label(self.body, text="显示名称（留空则显示型号或 IP）", bg=THEME["card"],
+                 fg=THEME["text_dim"], font=(FONT, 9), anchor="w").pack(
+            fill="x", pady=(pad, int(2 * self.s)))
+        self.ent = tk.Entry(self.body, bg=THEME["row"], fg=THEME["text"], relief="flat",
+                            insertbackground=THEME["text"], font=(FONT, 10), width=26,
+                            highlightthickness=1, highlightbackground=THEME["line"],
+                            highlightcolor=THEME["accent"])
+        self.ent.pack(fill="x", ipady=int(4 * self.s))
+        self.ent.insert(0, current)
+        self.ent.select_range(0, "end")
+        self.add_buttons("保存", "取消")
+        self.ent.focus_set()
+        self.ent.bind("<Return>", lambda _e: self._on_ok())
+
+    def _on_ok(self):
+        # 用元组区分「清空名字」和「取消」
+        self.result = ("name", self.ent.get().strip())
+        self.destroy()
+
+
 STATUS_CN = {
     "Printing": "打印中", "Completed": "已完成", "Paused": "已暂停",
     "Cancelled": "已取消", "Stopped": "已停止", "Preparing": "准备中",
@@ -1586,11 +1619,13 @@ class App(tk.Tk):
         self.rows_box.pack(fill="x", padx=int(8 * s), pady=int(8 * s))
 
         btns = tk.Frame(card_p.body, bg=THEME["card"])
-        btns.pack(fill="x", padx=int(8 * s), pady=(0, int(8 * s)))
-        RoundButton(btns, text="＋  添加", height=30, s=s,
-                    command=self._add_printer).pack(side="left", fill="x", expand=True)
-        RoundButton(btns, text="移除", width=60, height=30, s=s,
-                    command=self._remove_printer).pack(side="left", padx=(int(6 * s), 0))
+        btns.pack(fill="x", padx=int(4 * s), pady=(0, int(8 * s)))
+        for text, cmd in (("添加", self._add_printer),
+                          ("改名", self._rename_current),
+                          ("移除", self._remove_printer)):
+            RoundButton(btns, text=text, width=44, height=30, s=s,
+                        font_size=9, command=cmd).pack(
+                side="left", padx=(0, int(3 * s)))
 
         card_net = Card(side, "网络设置", s)
         card_net.pack(side="bottom", fill="x", pady=(int(5 * s), 0))
@@ -1833,14 +1868,41 @@ class App(tk.Tk):
         for row in self.printer_rows:
             row.destroy()
         self.printer_rows = []
+        if not self.cfg["printers"]:
+            hint = tk.Label(self.rows_box, text="还没有打印机\n点下面「添加」填 IP",
+                            bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 9),
+                            anchor="w", justify="left")
+            hint.pack(fill="x", pady=(int(2 * self.s), int(4 * self.s)))
+            return
         for i, entry in enumerate(self.cfg["printers"]):
-            row = PrinterRow(self.rows_box, self.s, lambda r, idx=i: self._select_index(idx))
+            row = PrinterRow(self.rows_box, self.s, lambda r, idx=i: self._select_index(idx),
+                             on_double=lambda idx=i: self._rename_printer(idx))
             row.pack(fill="x", pady=(0, int(6 * self.s)))
-            model = entry.get("model") or entry.get("name") or ""
-            row.update_text(model, "IP " + entry["ip"], i == self.current_index)
+            row.update_text(self._elide(self._printer_label(entry), int(118 * self.s)),
+                            "IP " + entry["ip"], i == self.current_index)
             self.printer_rows.append(row)
 
+    @staticmethod
+    def _printer_label(entry):
+        """改名优先，没改名就用打印机上报的型号，都没有才退回 IP。"""
+        return entry.get("name") or entry.get("model") or entry["ip"]
+
+    def _elide(self, text, px, font_size=9):
+        """按像素宽度截断并补省略号，侧栏一行放不下长名字。"""
+        try:
+            f = tkfont.Font(family=FONT, size=font_size)
+            if f.measure(text) <= px:
+                return text
+            while text and f.measure(text + "…") > px:
+                text = text[:-1]
+            return text + "…"
+        except Exception:
+            return text
+
     def _select_index(self, idx, save=True):
+        if not self.cfg["printers"]:
+            self._apply_empty_state()
+            return
         if idx < 0 or idx >= len(self.cfg["printers"]):
             idx = 0
         self.current_index = idx
@@ -1854,6 +1916,8 @@ class App(tk.Tk):
         self._on_printer_change()
 
     def _render_info(self, model=None, sn=None):
+        if not self.cfg["printers"]:
+            return
         entry = self.cfg["printers"][self.current_index]
         self.info_val["model"].configure(text=model or "—")
         self.info_val["sn"].configure(text=sn or "—")
@@ -1870,6 +1934,9 @@ class App(tk.Tk):
     def _on_printer_change(self):
         self._gen += 1
         gen = self._gen
+        if not self.cfg["printers"]:
+            self._apply_empty_state()
+            return
         entry = self.cfg["printers"][self.current_index]
         self.printer = Printer(entry["ip"], entry.get("port", DEFAULT_PORT),
                                entry.get("lift_scale", 1.0))
@@ -1879,6 +1946,24 @@ class App(tk.Tk):
         self.tree_files.delete(*self.tree_files.get_children())
         self._apply_job(None)
         threading.Thread(target=self._probe_worker, args=(gen,), daemon=True).start()
+
+    def _apply_empty_state(self):
+        """列表被清空后的界面：没有可连的打印机，操作全部禁用。"""
+        self.printer = None
+        self.current_index = -1
+        self._printing = False
+        self._paused = False
+        self._job_id = None
+        self._active_job_id = None
+        try:
+            self.tree_files.delete(*self.tree_files.get_children())
+        except Exception:
+            pass
+        self._apply_job(None)
+        for lbl in self.info_val.values():
+            lbl.configure(text="—")
+        self.info_val["state"].configure(text="未添加打印机", fg=THEME["text_dim"])
+        self._update_control_state()
 
     def _probe_worker(self, gen):
         p = self.printer
@@ -1920,17 +2005,35 @@ class App(tk.Tk):
         self._select_index(len(self.cfg["printers"]) - 1)
 
     def _remove_printer(self):
-        if len(self.cfg["printers"]) <= 1:
-            messagebox.showinfo("提示", "至少要保留一台打印机。", parent=self)
+        if self.current_index < 0 or not self.cfg["printers"]:
             return
         entry = self.cfg["printers"][self.current_index]
         if not messagebox.askyesno("移除", "从列表移除 %s？\n（只影响本工具的列表）" % entry["ip"],
                                    parent=self):
             return
         self.cfg["printers"].pop(self.current_index)
+        if not self.cfg["printers"]:
+            self.cfg["last"] = ""
         save_config(self.cfg)
+        self._log("已移除打印机 %s" % entry["ip"])
         self._render_printers()
         self._select_index(0)
+
+    def _rename_current(self):
+        self._rename_printer(self.current_index)
+
+    def _rename_printer(self, idx):
+        if idx < 0 or idx >= len(self.cfg["printers"]):
+            return
+        entry = self.cfg["printers"][idx]
+        res = RenameDialog(self, self.s, entry.get("name") or "").show()
+        if not res:
+            return
+        entry["name"] = res[1]
+        save_config(self.cfg)
+        self._render_printers()
+        self._log("打印机 %s 的显示名改为 %s"
+                  % (entry["ip"], self._printer_label(entry)))
 
     # ---------------- 数据刷新 ----------------
     def _refresh_files(self, gen=None):
@@ -1983,6 +2086,9 @@ class App(tk.Tk):
                 "layers": "%d / %d" % (cur, total),
                 "state": STATUS_CN.get(active.get("status", ""), active.get("status") or "—"),
                 "remain": fmt_duration((total - cur) * avg) if avg > 0 and total > cur else "计算中…",
+                "eta": (time.strftime("%H:%M", time.localtime(
+                    time.time() + (total - cur) * avg))
+                    if avg > 0 and total > cur else ""),
                 "elapsed": fmt_duration((active.get("elapsedTime") or 0) / 1000.0),
                 "pct": (cur / total * 100) if total else 0,
                 "active": True,
@@ -2256,19 +2362,23 @@ class App(tk.Tk):
         if not hasattr(self, "btn_pause"):
             return
         printing = bool(self._printing)
+        has = self.printer is not None
         if printing:
             self.btn_pause.set_text("▶  继续" if self._paused else "⏸  暂停")
-            self.btn_pause.set_enabled(True)
         else:
             self.btn_pause.set_text("⏸  暂停")
-            self.btn_pause.set_enabled(False)
-        self.btn_stop.set_enabled(printing)
+        self.btn_pause.set_enabled(has and printing)
+        self.btn_stop.set_enabled(has and printing)
         for b in self.z_buttons:
-            b.set_enabled(not printing)
-        self.btn_home.set_enabled(not printing)
+            b.set_enabled(has and not printing)
+        self.btn_home.set_enabled(has and not printing)
         if hasattr(self, "btn_wifi_connect"):
-            self.btn_wifi_connect.set_enabled(not printing)
-        self.lbl_ctl_hint.configure(text="打印中已锁定" if printing else "")
+            self.btn_wifi_connect.set_enabled(has and not printing)
+        if hasattr(self, "btn_print"):
+            self.btn_print.set_enabled(has and not printing)
+        self.lbl_ctl_hint.configure(
+            text=("打印中已锁定" if printing else
+                  ("未连接打印机" if not has else "")))
 
     @staticmethod
     def _scrub(text, secret):
@@ -2414,7 +2524,10 @@ class App(tk.Tk):
         if active:
             self.pill_state.set("打印中", THEME["accent"])
             self.lbl_elapsed.configure(text="已用 " + info["elapsed"])
-            self.lbl_remain_bar.configure(text="剩余 " + info["remain"])
+            remain = "剩余 " + info["remain"]
+            if info.get("eta"):
+                remain += "　预计 %s 完成" % info["eta"]
+            self.lbl_remain_bar.configure(text=remain)
             self.lbl_pct.configure(text="%.1f%%" % pct)
             self.lbl_layers.configure(text=info["layers"] + " 层")
             self.lbl_params.configure(text=info.get("params") or "")

@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.7.4";
+    private static final String APP_VERSION = "0.7.5";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
@@ -636,8 +636,15 @@ public class MainActivity extends Activity {
             u.layers = "层数　" + cur + " / " + total + "　（" + pct + "%）";
             u.progress = pct;
             long remainMs = (long) ((total - cur) * avg * 1000);
+            String eta = "";
+            if (avg > 0 && total > cur) {
+                eta = "　预计 "
+                        + new SimpleDateFormat("HH:mm", Locale.US)
+                        .format(new Date(System.currentTimeMillis() + remainMs))
+                        + " 完成";
+            }
             u.time = "已用 " + dur(elapsed) + "　　剩余 "
-                    + (avg > 0 ? dur(remainMs) : "计算中…");
+                    + (avg > 0 ? dur(remainMs) : "计算中…") + eta;
             u.params = paramsLine(active);
         } else {
             u.printing = false;

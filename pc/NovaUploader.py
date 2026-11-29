@@ -50,7 +50,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.7.5"
+APP_VERSION = "0.7.6"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -1874,12 +1874,21 @@ class App(tk.Tk):
                             anchor="w", justify="left")
             hint.pack(fill="x", pady=(int(2 * self.s), int(4 * self.s)))
             return
+        labels = [self._printer_label(p) for p in self.cfg["printers"]]
         for i, entry in enumerate(self.cfg["printers"]):
             row = PrinterRow(self.rows_box, self.s, lambda r, idx=i: self._select_index(idx),
                              on_double=lambda idx=i: self._rename_printer(idx))
             row.pack(fill="x", pady=(0, int(6 * self.s)))
-            row.update_text(self._elide(self._printer_label(entry), int(118 * self.s)),
-                            "IP " + entry["ip"], i == self.current_index)
+            label = labels[i]
+            sub = "IP " + entry["ip"]
+            if labels.count(label) > 1:
+                # 允许重名，靠序列号尾号区分同名的两台
+                sn = str(entry.get("sn") or "")
+                tail = sn[-4:] if len(sn) >= 4 else sn
+                if tail:
+                    sub = "%s · %s" % (entry["ip"], tail)
+            row.update_text(self._elide(label, int(118 * self.s)),
+                            self._elide(sub, int(118 * self.s)), i == self.current_index)
             self.printer_rows.append(row)
 
     @staticmethod

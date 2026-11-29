@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.7.2";
+    private static final String APP_VERSION = "0.7.3";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
@@ -357,8 +357,8 @@ public class MainActivity extends Activity {
 
     private void showAbout() {
         String text = "版本 v" + APP_VERSION + "\n\n"
-                + "Nova3D / L3130-K40（Bene 4 Mono）树脂打印机的第三方工具。\n"
-                + "手机直连打印机 8081 接口，不经过电脑，也不经过厂商云端。\n\n"
+                + "Nova3D 光固化树脂打印机的第三方安卓工具。\n"
+                + "手机直接连接打印机自带的 8081 接口，不经过电脑，也不经过厂商云端。\n\n"
                 + "github.com/Rechalliberalexmoll/nova-uploader\n\n"
                 + "MIT 许可　·　日志只存在内存，除打印机外不上传任何数据";
         new AlertDialog.Builder(this)

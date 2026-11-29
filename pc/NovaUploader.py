@@ -50,7 +50,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.7.2"
+APP_VERSION = "0.7.3"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -2689,8 +2689,8 @@ class AboutWindow(tk.Toplevel):
         tk.Label(box, text="v%s" % APP_VERSION, bg=THEME["card"], fg=THEME["accent"],
                  font=(FONT, 10)).pack(anchor="w", padx=int(18 * s))
         tk.Label(box,
-                 text="Nova3D / L3130-K40（Bene 4 Mono）树脂打印机的第三方工具。\n"
-                      "直连打印机 8081 接口，不经过厂商云端，也不需要登录。",
+                 text="Nova3D 光固化树脂打印机的第三方桌面端工具。\n"
+                      "直接连接打印机自带的 8081 接口，不经过厂商云端，也不需要登录。",
                  bg=THEME["card"], fg=THEME["text_dim"], font=(FONT, 9),
                  justify="left").pack(anchor="w", padx=int(18 * s),
                                       pady=(int(12 * s), int(4 * s)))

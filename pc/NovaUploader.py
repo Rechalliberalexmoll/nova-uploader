@@ -52,7 +52,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.2"
+APP_VERSION = "0.8.3"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -919,6 +919,44 @@ def _cws_timing(info):
     return out
 
 
+SLICES_PATH = os.path.join(DATA_DIR, "slices.json")
+SLICES_LIMIT = 200
+
+
+def load_slices():
+    try:
+        with open(SLICES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_slices(data):
+    with _cfg_lock:
+        tmp = SLICES_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, SLICES_PATH)
+
+
+def cache_slice(name, size, params):
+    """按文件名缓存切片参数，带文件大小用于核对是不是同一个文件。"""
+    if not name or not params or params.get("error"):
+        return
+    try:
+        data = load_slices()
+        data[str(name)] = {"size": int(size or 0), "saved": int(time.time()),
+                           "params": params}
+        if len(data) > SLICES_LIMIT:
+            old = sorted(data.items(), key=lambda kv: (kv[1] or {}).get("saved") or 0)
+            for key, _ in old[:len(data) - SLICES_LIMIT]:
+                data.pop(key, None)
+        save_slices(data)
+    except Exception:
+        pass
+
+
 def fmt_ts(ms):
     """毫秒时间戳 → 本地时间字符串；0 或非法值返回空串。"""
     try:
@@ -1053,6 +1091,15 @@ _I18N = {
         "剩余": "Left",
         "层": "layers",
         "IP": "IP",
+        "查看参数": "Parameters",
+        "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "Read slice parameters from a local .cws of the same name\\nOne file at a time",
+        "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl-click to multi-select, Shift-click for a range\\nStarting a print accepts only one file",
+        "只能选一个": "One file only",
+        "查看参数一次只能选一个文件。\\n\\n删除支持 Ctrl 多选和 Shift 连选，这里只认单选。": "Parameters can be shown for one file at a time.\\n\\nDelete supports Ctrl/Shift multi-select; this button does not.",
+        "本地找不到文件": "No local copy",
+        "打印机上的 %s 在本机找不到同名文件。\\n\\n参数只能从切片文件头部读，而打印机不提供下载，所以需要本机保留同名文件。": "%s has no local file of the same name.\\n\\nParameters come from the slice file header and the printer offers no download, so a local copy is required.",
+        "请先在文件列表中选中一个文件": "Select a file in the list first",
+
         "切片参数": "Slice parameters",
         "机型": "Machine",
         "切片软件": "Slicer",
@@ -1205,6 +1252,14 @@ _I18N = {
         "剩余": "残り",
         "层": "レイヤー",
         "IP": "IP",
+        "查看参数": "設定を見る",
+        "读取本机同名 .cws 的切片参数\\n一次只能选一个文件": "同じ名前のローカル .cws からスライス設定を読みます\\n一度に1ファイルのみ",
+        "按住 Ctrl 可多选，按住 Shift 可连选\\n打印起印只支持单个文件": "Ctrl で複数選択、Shift で範囲選択\\n印刷開始は1ファイルのみ",
+        "只能选一个": "1ファイルのみ",
+        "查看参数一次只能选一个文件。\\n\\n删除支持 Ctrl 多选和 Shift 连选，这里只认单选。": "設定表示は一度に1ファイルのみです。\\n\\n削除は Ctrl/Shift の複数選択に対応しますが、こちらは単一のみです。",
+        "本地找不到文件": "ローカルに無し",
+        "打印机上的 %s 在本机找不到同名文件。\\n\\n参数只能从切片文件头部读，而打印机不提供下载，所以需要本机保留同名文件。": "%s と同じ名前のファイルがローカルにありません。\\n\\n設定はスライスファイル先頭から読み取る必要があり、プリンタはダウンロードを提供しないため、ローカルに保管が必要です。",
+        "请先在文件列表中选中一个文件": "先にファイル一覧でファイルを選択してください",
         "切片参数": "スライス設定",
         "机型": "機種",
         "切片软件": "スライサー",
@@ -1325,6 +1380,67 @@ def round_rect(canvas, x1, y1, x2, y2, r, **kw):
         x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
     ]
     return canvas.create_polygon(pts, smooth=True, **kw)
+
+
+class Tooltip:
+    """悬停提示：停一会儿在控件下方浮出说明，移开或点击就消失。"""
+
+    def __init__(self, widget, text, s=1.0, delay=450):
+        self.widget = widget
+        self.text = text
+        self.s = s
+        self.delay = delay
+        self._after = None
+        self._win = None
+        widget.bind("<Enter>", self._on_enter, add="+")
+        widget.bind("<Leave>", self._on_leave, add="+")
+        widget.bind("<ButtonPress>", self._on_leave, add="+")
+
+    def _on_enter(self, _e=None):
+        self._cancel()
+        self._after = self.widget.after(self.delay, self._show)
+
+    def _on_leave(self, _e=None):
+        self._cancel()
+        self._hide()
+
+    def _cancel(self):
+        if self._after:
+            try:
+                self.widget.after_cancel(self._after)
+            except Exception:
+                pass
+            self._after = None
+
+    def _show(self):
+        if self._win or not self.text:
+            return
+        try:
+            x = self.widget.winfo_rootx() + int(4 * self.s)
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + int(6 * self.s)
+        except Exception:
+            return
+        win = tk.Toplevel(self.widget)
+        win.wm_overrideredirect(True)
+        try:
+            win.attributes("-topmost", True)
+        except Exception:
+            pass
+        win.geometry("+%d+%d" % (x, y))
+        box = tk.Frame(win, bg=THEME["line"])
+        box.pack()
+        tk.Label(box, text=self.text, bg=THEME["card"], fg=THEME["text"],
+                 font=(FONT, 8), justify="left",
+                 padx=int(9 * self.s), pady=int(6 * self.s)).pack(padx=1, pady=1)
+        self._win = win
+
+    def _hide(self):
+        if self._win:
+            try:
+                self._win.destroy()
+            except Exception:
+                pass
+            self._win = None
 
 
 class RoundButton(tk.Canvas):
@@ -2266,8 +2382,14 @@ class App(tk.Tk):
                         ("date", t("修改时间"), 120, False)))
         bar = tk.Frame(card.body, bg=THEME["card"])
         bar.pack(side="bottom", fill="x", padx=int(10 * s), pady=(0, int(10 * s)))
-        RoundButton(bar, text=t("删除选中"), width=104, height=32, s=s,
-                    command=self._delete_selected).pack(side="left", padx=(0, int(8 * s)))
+        btn_params = RoundButton(bar, text=t("查看参数"), width=92, height=32, s=s,
+                                 font_size=9, command=self._show_file_params)
+        btn_params.pack(side="left", padx=(0, int(8 * s)))
+        Tooltip(btn_params, t("读取本机同名 .cws 的切片参数\n一次只能选一个文件"), s)
+        btn_del = RoundButton(bar, text=t("删除选中"), width=104, height=32, s=s,
+                              command=self._delete_selected)
+        btn_del.pack(side="left", padx=(0, int(8 * s)))
+        Tooltip(btn_del, t("按住 Ctrl 可多选，按住 Shift 可连选\n打印起印只支持单个文件"), s)
         RoundButton(bar, text=t("刷新"), width=78, height=32, s=s,
                     command=self._refresh_files).pack(side="left", padx=(0, int(8 * s)))
         RoundButton(bar, text=t("开始打印"), width=96, height=32, s=s,
@@ -2502,6 +2624,66 @@ class App(tk.Tk):
         self._render_printers()
         self._select_index(0)
 
+    def _find_local_copy(self, name):
+        """在本地找同名切片文件：先看上次用的目录，再扫上传队列里的路径。"""
+        dirs = []
+        last_dir = self.cfg.get("last_dir")
+        if last_dir and os.path.isdir(last_dir):
+            dirs.append(last_dir)
+        for item in self.queue_files:
+            path = (item or {}).get("path")
+            if path:
+                d = os.path.dirname(path)
+                if d and os.path.isdir(d) and d not in dirs:
+                    dirs.append(d)
+        for d in dirs:
+            hit = os.path.join(d, name)
+            if os.path.exists(hit):
+                return hit
+        return None
+
+    def _show_file_params(self):
+        sel = self.tree_files.selection()
+        if not sel:
+            messagebox.showinfo(t("提示"), t("请先在文件列表中选中一个文件"), parent=self)
+            return
+        if len(sel) > 1:
+            messagebox.showinfo(t("只能选一个"),
+                                t("查看参数一次只能选一个文件。\n\n"
+                                  "删除支持 Ctrl 多选和 Shift 连选，这里只认单选。"),
+                                parent=self)
+            return
+        name = self.tree_files.item(sel[0], "values")[0]
+        info = self._params_for(name, getattr(self, "_file_sizes", {}).get(name, 0))
+        if not info:
+            messagebox.showinfo(
+                t("本地找不到文件"),
+                t("打印机上的 %s 在本机找不到同名文件，也没有缓存过它的参数。\n\n"
+                  "参数只能从切片文件头部读，而打印机不提供下载；"
+                  "本工具在上传或首次查看时会把它记下来。") % name, parent=self)
+            return
+        CwsInfoWindow(self, self.s, info)
+
+    def _params_for(self, name, shown_size):
+        """先看缓存（大小对得上才算），否则读本地同名文件并顺手记进缓存。"""
+        cached = (load_slices().get(str(name)) or {})
+        params = cached.get("params")
+        if params:
+            try:
+                want = int(cached.get("size") or 0)
+                got = int(shown_size or 0)
+            except (TypeError, ValueError):
+                want, got = 0, 0
+            if not want or not got or want == got:
+                return params
+        path = self._find_local_copy(name)
+        if not path:
+            return params or None
+        info = parse_cws(path)
+        if not info.get("error"):
+            cache_slice(name, os.path.getsize(path), info)
+        return info
+
     def _show_cws_info(self, _e=None):
         sel = self.tree_queue.selection()
         if not sel:
@@ -2573,6 +2755,8 @@ class App(tk.Tk):
         if gen != self._gen:
             return
         self._merge_history(jobs)
+        for job in jobs:
+            self._cache_from_job(job)
         active = next((j for j in jobs if j.get("printInProgress")), None)
         if active:
             total = active.get("totalSlices") or 0
@@ -2738,6 +2922,13 @@ class App(tk.Tk):
                     ok += 1
                     self.events.put(("set_state", (idx, "✓ 已完成")))
                     self.events.put(("log", "上传成功：%s" % item["name"]))
+                    try:
+                        src = item.get("path")
+                        if src and os.path.exists(src):
+                            cache_slice(item["name"], os.path.getsize(src),
+                                        parse_cws(src))
+                    except Exception:
+                        pass
                 else:
                     self.events.put(("set_state", (idx, "✗ 失败 " + body[:40])))
                     self.events.put(("log", "上传失败 %s：HTTP %s %s" % (item["name"], status, body[:100])))
@@ -3062,11 +3253,13 @@ class App(tk.Tk):
 
     def _fill_files(self, rows):
         self.tree_files.delete(*self.tree_files.get_children())
+        self._file_sizes = {}
         for name, size, date in rows:
             # 打印机给的时间已是 24 小时制，「上午/下午」是冗余标记，去掉更清爽
             shown = (str(date).replace(" GMT+00:00", "")
                      .replace("上午", "").replace("下午", "").strip())
             self.tree_files.insert("", "end", values=(name, human_size(size), shown))
+            self._file_sizes[name] = int(size or 0)
 
     def _pump(self):
         if getattr(self, "_in_pump", False):
@@ -3146,6 +3339,33 @@ class App(tk.Tk):
         play_tone("ok" if ok else "warn")
 
     # ---------------- 打印历史 ----------------
+    def _cache_from_job(self, job):
+        """打印时把固件给的层参数补进缓存，本地文件删了也还能查。"""
+        try:
+            name = job.get("jobName")
+            total = job.get("totalSlices") or 0
+            if not name or not total:
+                return
+            known = load_slices().get(str(name))
+            if known and known.get("params"):
+                return
+            params = {
+                "file": name,
+                "slices": total,
+                "thickness": job.get("thickness"),
+                "layer_ms": job.get("layerTime"),
+                "bottom_ms": job.get("bottomLayersTime"),
+                "bottom_num": job.get("numberOfBottomLayers"),
+                "lift": job.get("zliftDistance"),
+                "lift_speed": job.get("zliftSpeed"),
+                "cur_ms": job.get("currentSliceTime"),
+                "source": "job",
+            }
+            params.update(_cws_timing(params))
+            cache_slice(name, 0, params)
+        except Exception:
+            pass
+
     def _merge_history(self, jobs):
         entry = self.cfg["printers"][self.current_index]
         sn = entry.get("sn") or ""

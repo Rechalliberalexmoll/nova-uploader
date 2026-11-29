@@ -383,6 +383,11 @@
                 android:id="@+id/btnLog"
                 style="@style/ZBtn"
                 android:text="@string/log" />
+
+            <Button
+                android:id="@+id/btnAbout"
+                style="@style/ZBtn"
+                android:text="@string/about" />
         </LinearLayout>
 
         <TextView
@@ -404,6 +409,6 @@
             android:layout_marginBottom="8dp"
             android:gravity="center"
             android:textSize="11sp"
-            android:text="v0.7.1" />
+            android:text="v0.7.2" />
     </LinearLayout>
 </ScrollView>

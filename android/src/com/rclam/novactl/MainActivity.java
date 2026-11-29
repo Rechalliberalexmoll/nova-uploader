@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.7.1";
+    private static final String APP_VERSION = "0.7.2";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
@@ -77,13 +77,14 @@ public class MainActivity extends Activity {
     private TextView tvConn, tvDev, tvPill, tvJob, tvLayers, tvTime, tvParams;
     private TextView tvHistory, tvHistoryArrow, tvZHint, tvFileHint;
     private ProgressBar pb;
-    private Button btnPause, btnStop, btnHome, btnPrint, btnNotify, btnLog;
+    private Button btnPause, btnStop, btnHome, btnPrint, btnNotify, btnLog, btnAbout;
     private LinearLayout llFiles, llHistoryHead;
     private final List<Button> zButtons = new ArrayList<Button>();
 
     // ---- 日志与通知 ----
     private static final int LOG_LIMIT = 300;
     private static final String CHANNEL_ID = "nova_job";
+    private static final String REPO_URL = "https://github.com/Rechalliberalexmoll/nova-uploader";
     private static final int NOTIFY_ID = 1001;
     private static final int REQ_NOTIFY = 101;
 
@@ -126,6 +127,7 @@ public class MainActivity extends Activity {
         btnPrint = (Button) findViewById(R.id.btnPrint);
         btnNotify = (Button) findViewById(R.id.btnNotify);
         btnLog = (Button) findViewById(R.id.btnLog);
+        btnAbout = (Button) findViewById(R.id.btnAbout);
         llFiles = (LinearLayout) findViewById(R.id.llFiles);
         llHistoryHead = (LinearLayout) findViewById(R.id.llHistoryHead);
 
@@ -287,6 +289,14 @@ public class MainActivity extends Activity {
             }
         });
 
+        // 关于
+        btnAbout.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAbout();
+            }
+        });
+
         // 历史折叠
         llHistoryHead.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -343,6 +353,30 @@ public class MainActivity extends Activity {
             logs.clear();
         }
         addLog("日志已清空");
+    }
+
+    private void showAbout() {
+        String text = "版本 v" + APP_VERSION + "\n\n"
+                + "Nova3D / L3130-K40（Bene 4 Mono）树脂打印机的第三方工具。\n"
+                + "手机直连打印机 8081 接口，不经过电脑，也不经过厂商云端。\n\n"
+                + "github.com/Rechalliberalexmoll/nova-uploader\n\n"
+                + "MIT 许可　·　日志只存在内存，除打印机外不上传任何数据";
+        new AlertDialog.Builder(this)
+                .setTitle("关于 Nova 打印机")
+                .setMessage(text)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("打开项目主页", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(REPO_URL)));
+                        } catch (Exception e) {
+                            addLog("打开浏览器失败：" + humanErr(e));
+                        }
+                    }
+                })
+                .show();
     }
 
     private void showLog() {

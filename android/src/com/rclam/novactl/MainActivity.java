@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.7.3";
+    private static final String APP_VERSION = "0.7.4";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */
@@ -368,15 +368,31 @@ public class MainActivity extends Activity {
                 .setNeutralButton("打开项目主页", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(REPO_URL)));
-                        } catch (Exception e) {
-                            addLog("打开浏览器失败：" + humanErr(e));
-                        }
+                        openRepo();
                     }
                 })
                 .show();
+    }
+
+    /** 打开仓库地址；国产系统常拦截外链跳转，所以先把地址放进剪贴板。 */
+    private void openRepo() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("NovaUploader", REPO_URL));
+        } catch (Exception ignored) {
+        }
+        try {
+            // 用选择器而不是直接 startActivity：国产系统会拦「链式跳转」，
+            // 让用户明确点一次应用，才不会被静默拦掉
+            Intent view = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(REPO_URL));
+            startActivity(Intent.createChooser(view, "打开项目主页"));
+            addLog("已请求打开项目主页（地址同时复制到剪贴板）");
+            toast("地址已复制到剪贴板");
+        } catch (Exception e) {
+            addLog("没有可用浏览器，地址已复制到剪贴板");
+            toast("地址已复制，粘贴到浏览器即可打开");
+        }
     }
 
     private void showLog() {

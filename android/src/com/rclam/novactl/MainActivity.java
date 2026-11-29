@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MainActivity extends Activity {
 
     /** 与桌面版 NovaUploader 同代，便于两边对照。 */
-    private static final String APP_VERSION = "0.8.7";
+    private static final String APP_VERSION = "0.8.8";
     private static final int PORT = 8081;
     private static final int POLL_MS = 3000;
     /** 连不上时退避到 10 秒，避免打印机不可用时狂刷无效连接。 */

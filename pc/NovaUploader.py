@@ -53,7 +53,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.8.7"
+APP_VERSION = "0.8.8"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -2417,12 +2417,9 @@ class App(tk.Tk):
         self.tree_files = self._make_tree(
             card.body, (("name", t("名称"), 210, True), ("size", t("大小"), 76, False),
                         ("date", t("修改时间"), 120, False)))
+        self.tree_files.bind("<Double-Button-1>", self._show_file_params)
         bar = tk.Frame(card.body, bg=THEME["card"])
         bar.pack(side="bottom", fill="x", padx=int(10 * s), pady=(0, int(10 * s)))
-        btn_params = RoundButton(bar, text=t("查看参数"), width=92, height=32, s=s,
-                                 font_size=9, command=self._show_file_params)
-        btn_params.pack(side="left", padx=(0, int(8 * s)))
-        Tooltip(btn_params, t("读取本机同名 .cws 的切片参数\n一次只能选一个文件"), s)
         btn_del = RoundButton(bar, text=t("删除选中"), width=104, height=32, s=s,
                               command=self._delete_selected)
         btn_del.pack(side="left", padx=(0, int(8 * s)))

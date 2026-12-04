@@ -56,7 +56,7 @@ CONFIG_PATH_LEGACY = os.path.join(APP_DIR, "printers.json")
 HISTORY_PATH = os.path.join(DATA_DIR, "history.json")
 HISTORY_LIMIT = 300
 
-APP_VERSION = "0.9.0"
+APP_VERSION = "0.9.4"
 
 # 打印结束提示音（22050Hz/16bit 单声道 wav，内嵌后直接用 SND_MEMORY 播放，
 # 不再走系统唯一的 MessageBeep，避免和别的程序撞声）
@@ -1071,13 +1071,54 @@ def file_md5(path, chunk=1 << 20):
     return h.hexdigest()
 
 
+def md5_alias_names(name, md5=None, data=None):
+    """同一个内容（MD5 相同）在切片缓存里用过的所有文件名。
+
+    切片文件常先拿测试名打印、定稿后改名，内容不变；靠这层别名把旧名字
+    下的参数、已验证机型和打印记录对到新名字上。
+    """
+    names = set()
+    if name:
+        names.add(str(name))
+    try:
+        data = data if data is not None else load_slices()
+    except Exception:
+        return names
+    rec = (data.get(str(name)) or {}) if isinstance(data, dict) else {}
+    digest = md5 or (rec.get("md5") if isinstance(rec, dict) else None)
+    if not digest:
+        return names
+    for other, orec in (data or {}).items():
+        if isinstance(orec, dict) and orec.get("md5") == digest:
+            names.add(str(other))
+    return names
+
+
 def cache_slice(name, size=0, params=None, md5=None, machine_ok=None):
-    """按文件名缓存，多次写入只更新传入的字段，不覆盖已有的哈希/机型。"""
+    """按文件名缓存，多次写入只更新传入的字段，不覆盖已有的哈希/机型。
+
+    切片文件经常先用测试名打印、定稿后改名，内容（MD5）不变。所以算到
+    MD5 时先去缓存里找同 MD5 的旧记录，把参数和已验证机型继承过来，
+    否则改个名这些信息就丢了。
+    """
     if not name:
         return
     try:
         data = load_slices()
         rec = dict(data.get(str(name)) or {})
+        if md5 and not (rec.get("params") and rec.get("machine_ok")):
+            # 注意别写成「没有 MD5 才继承」：MD5 可能早就算过并存下了，
+            # 那时还没算上继承，缺的机型/参数就永远补不回来。
+            for other, orec in data.items():
+                if other == str(name) or not isinstance(orec, dict):
+                    continue
+                if orec.get("md5") != md5:
+                    continue
+                for key in ("params", "machine_ok"):
+                    if not rec.get(key) and orec.get(key):
+                        rec[key] = orec[key]
+                rec.setdefault("alias", other)
+                break
         if size:
             rec["size"] = int(size)
         if params and not params.get("error"):
@@ -1242,6 +1283,10 @@ _I18N = {
         "发现新版本 v%s（当前 v%s），可在关于页查看": "New version v%s available (you have v%s) — see About",
         "将从打印机删除：\n\n": "Will delete from the printer:\n\n",
         "已加入队列 %d 个文件。": "%d file(s) added to the queue.",
+        "读取打印状态失败（连续 %d 次）：%s": "Failed to read print status (%d in a row): %s",
+        "界面刷新中断了 %d 秒，已自动恢复": "UI refresh stopped for %d s and has recovered.",
+        "界面刷新卡住了，已自动重启": "UI refresh was stuck and has been restarted.",
+        "队列里有 %d 个文件内容变了，已按最新文件刷新大小和哈希。": "%d queued file(s) changed on disk; size and hash refreshed.",
         "已存在": "Already added",
         "已把 printers.json 从程序目录迁移到用户目录": "Moved printers.json from the program folder to the user folder",
         "已按打印历史补齐 %d 条切片记录": "Backfilled %d slice record(s) from print history",
@@ -1452,6 +1497,10 @@ _I18N = {
         "发现新版本 v%s（当前 v%s），可在关于页查看": "新しいバージョン v%s があります（現在 v%s）。情報ページを参照",
         "将从打印机删除：\n\n": "プリンタから削除します：\n\n",
         "已加入队列 %d 个文件。": "%d 件をキューに追加しました。",
+        "读取打印状态失败（连续 %d 次）：%s": "印刷状態の取得に失敗（%d 回連続）：%s",
+        "界面刷新中断了 %d 秒，已自动恢复": "画面更新が %d 秒止まり、復帰しました。",
+        "界面刷新卡住了，已自动重启": "画面更新が停止していたため再起動しました。",
+        "队列里有 %d 个文件内容变了，已按最新文件刷新大小和哈希。": "キューの %d 件が更新されていたため、サイズとハッシュを最新にしました。",
         "已存在": "登録済み",
         "已把 printers.json 从程序目录迁移到用户目录": "printers.json をプログラムフォルダからユーザーフォルダへ移動しました",
         "已按打印历史补齐 %d 条切片记录": "印刷履歴から %d 件のスライス記録を補完しました",
@@ -2402,8 +2451,11 @@ class App(tk.Tk):
         last = self.cfg.get("last")
         idx = next((i for i, p in enumerate(self.cfg["printers"]) if p["ip"] == last), 0)
         self._select_index(idx, save=False)
+        self._pump_seq = 0
         self.after(100, self._pump)
+        self.after(180000, self._watch_status)
         self.after(1500, self._backfill_slices)
+        self.bind_all("<FocusIn>", self._on_focus_in)
         self.new_version = None
         self.new_version_url = REPO_URL
         self.after(4000, self._check_update)
@@ -2914,13 +2966,42 @@ class App(tk.Tk):
         self._render_printers()
         self._select_index(0)
 
-    def _actual_usage(self, name):
-        """最近一次成功打印的用时（秒）和成功次数；没打过就返回 (0, 0)。"""
+    def _md5_aliases(self, name, md5=None):
+        """同一份内容（MD5 相同）用过的其它文件名。"""
+        return md5_alias_names(name, md5)
+
+    def _learn_md5(self, name, path, limit=256 << 20):
+        """补算并缓存这个文件的 MD5，顺便把同 MD5 的旧记录继承过来。
+
+        只对本地有、缓存里还没 MD5 的文件算，太大的文件跳过（别让双击卡住）。
+        """
         if not name:
+            return None
+        try:
+            rec = (load_slices().get(str(name)) or {})
+            if rec.get("md5"):
+                return rec["md5"]
+            if not path or not os.path.exists(path):
+                return None
+            if os.path.getsize(path) > limit:
+                return None
+            digest = file_md5(path)
+            cache_slice(name, os.path.getsize(path), md5=digest)
+            return digest
+        except Exception:
+            return None
+
+    def _actual_usage(self, name, md5=None):
+        """最近一次成功打印的用时（秒）和成功次数；没打过就返回 (0, 0)。
+
+        文件名改过的（MD5 没变）也算在同一条记录里。
+        """
+        if not name and not md5:
             return 0, 0
+        names = self._md5_aliases(name, md5)
         best_end, best_secs, count = -1, 0, 0
         for rec in (self.history or {}).values():
-            if (rec.get("name") or "") != name:
+            if (rec.get("name") or "") not in names:
                 continue
             if (rec.get("status") or "") != "Completed":
                 continue
@@ -2937,7 +3018,10 @@ class App(tk.Tk):
             try:
                 src = item.get("path")
                 name = item.get("name")
-                if not src or not os.path.exists(src) or item.get("md5"):
+                if not src or not os.path.exists(src):
+                    continue
+                self._restat(item)          # 排队期间文件被覆盖过就按新的算
+                if item.get("md5"):
                     continue
                 digest = file_md5(src)
                 item["md5"] = digest
@@ -2950,10 +3034,12 @@ class App(tk.Tk):
     def _hash_before_upload(self, idx, item):
         """上传前先算 MD5 并存档：以后同名文件换了内容也能认得出来。"""
         try:
-            if item.get("md5"):
-                return
             src = item.get("path")
             if not src or not os.path.exists(src):
+                return
+            # 排队之后又把文件重新导出覆盖了：大小和 MD5 都要按最新的来
+            changed = self._restat(item)
+            if item.get("md5") and not changed:
                 return
             digest = file_md5(src)
             item["md5"] = digest
@@ -2992,10 +3078,13 @@ class App(tk.Tk):
                                 parent=self)
             return
         name = self.tree_files.item(sel[0], "values")[0]
-        info = self._params_for(name, getattr(self, "_file_sizes", {}).get(name, 0))
+        shown_size = getattr(self, "_file_sizes", {}).get(name, 0)
+        # 改过名的文件：先补 MD5，才能把旧名字下的参数/机型/打印记录接过来
+        digest = self._learn_md5(name, self._find_local_copy(name))
+        info = self._params_for(name, shown_size)
         if info:
             info = dict(info)
-            secs, cnt = self._actual_usage(name)
+            secs, cnt = self._actual_usage(name, digest)
             info["actual_s"], info["prints"] = secs, cnt
         if not info:
             messagebox.showinfo(
@@ -3041,7 +3130,8 @@ class App(tk.Tk):
                                 parent=self)
             return
         info = parse_cws(path)
-        secs, cnt = self._actual_usage(item.get("name"))
+        digest = item.get("md5") or self._learn_md5(item.get("name"), path)
+        secs, cnt = self._actual_usage(item.get("name"), digest)
         info["actual_s"], info["prints"] = secs, cnt
         CwsInfoWindow(self, self.s, info)
 
@@ -3097,8 +3187,16 @@ class App(tk.Tk):
     def _jobs_worker(self, p, gen):
         try:
             jobs = p.jobs()
-        except Exception:
+        except Exception as exc:
+            # 打印期间打印机自带的 Web 服务可能忙不过来，轮询会失败。
+            # 以前这里静默 return，界面就一直停在旧状态，也查不出原因。
+            self._job_fails = getattr(self, "_job_fails", 0) + 1
+            if time.time() - getattr(self, "_last_job_err_log", 0) > 60:
+                self._last_job_err_log = time.time()
+                self.events.put(("log", t("读取打印状态失败（连续 %d 次）：%s")
+                                 % (self._job_fails, exc)))
             return
+        self._job_fails = 0
         if gen != self._gen:
             return
         self._merge_history(jobs)
@@ -3196,24 +3294,56 @@ class App(tk.Tk):
             return
         self.cfg["last_dir"] = os.path.normpath(os.path.dirname(paths[0]))
         save_config(self.cfg)
-        known = {item["path"] for item in self.queue_files}
+        known = {item["path"]: item for item in self.queue_files}
         added = 0
         fresh = []
+        reread = 0
         for path in paths:
-            if path in known:
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            size, mtime = st.st_size, int(st.st_mtime)
+            item = known.get(path)
+            if item is not None:
+                # 队列里已经有这个路径：文件可能被重新导出覆盖过，
+                # 大小/哈希必须跟着刷新，否则会显示旧大小、上传新内容
+                if item.get("size") != size or item.get("mtime") != mtime:
+                    item.update(size=size, mtime=mtime, md5=None,
+                                state="等待", done=False)
+                    fresh.append(item)
+                    reread += 1
                 continue
             item = {"path": path, "name": os.path.basename(path),
-                    "size": os.path.getsize(path), "state": "等待",
+                    "size": size, "mtime": mtime, "state": "等待",
                     "done": False}
             self.queue_files.append(item)
             fresh.append(item)
             added += 1
         self._render_queue()
-        self._log(t("已加入队列 %d 个文件。") % added)
+        if added:
+            self._log(t("已加入队列 %d 个文件。") % added)
+        if reread:
+            self._log(t("队列里有 %d 个文件内容变了，已按最新文件刷新大小和哈希。") % reread)
         if fresh:
             # 入队就把哈希算好，不必等到点上传；放后台线程，别卡住界面
             threading.Thread(target=self._md5_worker, args=(fresh,),
                              daemon=True).start()
+
+    def _restat(self, item):
+        """文件被覆盖过就更新大小并丢掉旧 MD5。返回是否变化。"""
+        try:
+            path = item.get("path")
+            if not path:
+                return False
+            st = os.stat(path)
+        except OSError:
+            return False
+        size, mtime = st.st_size, int(st.st_mtime)
+        if item.get("size") == size and item.get("mtime") == mtime:
+            return False
+        item.update(size=size, mtime=mtime, md5=None)
+        return True
 
     def _render_queue(self):
         self.tree_queue.delete(*self.tree_queue.get_children())
@@ -3616,52 +3746,121 @@ class App(tk.Tk):
             self.tree_files.insert("", "end", values=(name, human_size(size), shown))
             self._file_sizes[name] = int(size or 0)
 
-    def _pump(self):
+    def _pump(self, seq=None):
+        """事件泵：每 200ms 处理一次界面事件，并按需轮询打印任务。
+
+        这里必须足够皮实：任何一个事件处理出错都只能影响它自己，
+        绝不能把整条刷新链带停——一旦停掉，打印进度就会一直不动，
+        而且没有任何提示（打包后没有控制台，用户只能看到界面不再更新）。
+        外部自检（_watch_status）接管时会把 seq 加一，旧链自己退出。
+        """
         if getattr(self, "_in_pump", False):
             return
+        seq = getattr(self, "_pump_seq", 0) if seq is None else seq
+        if seq != getattr(self, "_pump_seq", 0):
+            return
+        prev = getattr(self, "_last_pump", 0)
+        now = time.time()
+        if prev and now - prev > 3 and now - getattr(self, "_last_gap_log", 0) > 30:
+            # 主线程被某个操作卡住过：记一笔，方便"界面不刷新"时对账
+            self._last_gap_log = now
+            self._log_safe(t("界面刷新中断了 %d 秒，已自动恢复") % int(now - prev))
         self._in_pump = True
+        self._last_pump = now
         try:
             while True:
-                kind, payload = self.events.get_nowait()
-                if kind == "log":
-                    self._log(payload)
-                elif kind == "update":
-                    ver, url = payload
-                    self.new_version, self.new_version_url = ver, url
-                    self._log(t("发现新版本 v%s（当前 v%s），可在关于页查看")
-                              % (ver, APP_VERSION))
-                elif kind == "files":
-                    self._fill_files(payload)
-                elif kind == "job":
-                    self._apply_job(payload)
-                elif kind == "printer_info":
-                    model, sn = payload
-                    self._render_info(model, sn)
-                    self._render_printers()
-                elif kind == "conn":
-                    self._set_conn(*payload)
-                elif kind == "network":
-                    self._apply_network(*payload)
-                elif kind == "wifi_list":
-                    self._fill_wifi(payload)
-                elif kind == "history_changed":
-                    if self.hist_win and self.hist_win.winfo_exists():
-                        self.hist_win.refresh(list(self.history.values()))
-                elif kind == "progress":
-                    pct, text = payload
-                    self.bar_up.set(pct)
-                    self.lbl_pb.configure(text=text)
-                elif kind == "set_state":
-                    self._set_state(*payload)
-                elif kind == "busy":
-                    self.busy = payload
-                    self.btn_upload.set_enabled(not payload)
-        except queue.Empty:
+                try:
+                    kind, payload = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._dispatch(kind, payload)
+                except Exception as exc:
+                    self._log_safe("界面刷新出错（%s）：%s" % (kind, exc))
+            if not self.busy and time.time() - self._last_job_poll > 5:
+                self._refresh_jobs()
+        except Exception as exc:
+            self._log_safe("界面刷新异常：%s" % exc)
+        finally:
+            # 无论上面发生什么，都保证下一轮还会跑
+            self._in_pump = False
+            if seq == getattr(self, "_pump_seq", 0):
+                try:
+                    self.after(200, lambda: self._pump(seq))
+                except Exception:
+                    pass
+
+    def _watch_status(self):
+        """每 3 分钟自检一次：刷新链断了就重启，没断就强制补一次打印状态。
+
+        只是兜底，正常情况打印状态本来就每 5 秒轮询一次；这一层是为了
+        万一某次卡住后不会一直停在旧画面上。
+        """
+        try:
+            if time.time() - getattr(self, "_last_pump", 0) > 10:
+                self._log_safe(t("界面刷新卡住了，已自动重启"))
+                self._pump_seq = getattr(self, "_pump_seq", 0) + 1
+                self._in_pump = False
+                self._pump()
+            else:
+                self._last_job_poll = 0        # 下一拍立刻查一次
+        except Exception:
             pass
-        if not self.busy and time.time() - self._last_job_poll > 5:
-            self._refresh_jobs()
-        self.after(200, self._pump)
-        self._in_pump = False
+        finally:
+            try:
+                self.after(180000, self._watch_status)
+            except Exception:
+                pass
+
+    def _dispatch(self, kind, payload):
+        if kind == "log":
+            self._log(payload)
+        elif kind == "update":
+            ver, url = payload
+            self.new_version, self.new_version_url = ver, url
+            self._log(t("发现新版本 v%s（当前 v%s），可在关于页查看")
+                      % (ver, APP_VERSION))
+        elif kind == "files":
+            self._fill_files(payload)
+        elif kind == "job":
+            self._apply_job(payload)
+        elif kind == "printer_info":
+            model, sn = payload
+            self._render_info(model, sn)
+            self._render_printers()
+        elif kind == "conn":
+            self._set_conn(*payload)
+        elif kind == "network":
+            self._apply_network(*payload)
+        elif kind == "wifi_list":
+            self._fill_wifi(payload)
+        elif kind == "history_changed":
+            if self.hist_win and self.hist_win.winfo_exists():
+                self.hist_win.refresh(list(self.history.values()))
+        elif kind == "progress":
+            pct, text = payload
+            self.bar_up.set(pct)
+            self.lbl_pb.configure(text=text)
+        elif kind == "set_state":
+            self._set_state(*payload)
+        elif kind == "busy":
+            self.busy = payload
+            self.btn_upload.set_enabled(not payload)
+
+    def _log_safe(self, text):
+        """写日志本身也可能出错，出错就算了，绝不能再往外抛。"""
+        try:
+            self._log(text)
+        except Exception:
+            pass
+
+    def _on_focus_in(self, e=None):
+        """窗口重新激活时立刻补一次任务状态，别干等下一个 5 秒周期。"""
+        try:
+            if time.time() - getattr(self, "_last_job_poll", 0) > 1.5:
+                self._last_job_poll = 0
+        except Exception:
+            pass
 
     # ---------------- 完成通知 ----------------
     def _sync_notify_btn(self):
@@ -3776,11 +3975,40 @@ class App(tk.Tk):
                     entry["saved"] = int(time.time())
                     data[name] = entry
                     changed += 1
+            changed += self._inherit_by_md5(data)
             if changed:
                 save_slices(data)
                 self._log(t("已按打印历史补齐 %d 条切片记录") % changed)
         except Exception:
             pass
+
+    def _inherit_by_md5(self, data):
+        """同一个 MD5 的不同文件名之间，互相补齐切片参数和已验证机型。
+
+        文件定稿后改名（内容不变）时，老名字下记的机型/参数要跟到新名字；
+        顺手把以前漏掉继承的旧数据也修一遍。
+        """
+        groups = {}
+        for name, rec in (data or {}).items():
+            if isinstance(rec, dict) and rec.get("md5"):
+                groups.setdefault(rec["md5"], []).append(name)
+        changed = 0
+        for names in groups.values():
+            if len(names) < 2:
+                continue
+            params = next((data[n].get("params") for n in names
+                           if data[n].get("params")), None)
+            model = next((data[n].get("machine_ok") for n in names
+                          if data[n].get("machine_ok")), None)
+            for n in names:
+                rec = data[n]
+                if params and not rec.get("params"):
+                    rec["params"] = params
+                    changed += 1
+                if model and not rec.get("machine_ok"):
+                    rec["machine_ok"] = model
+                    changed += 1
+        return changed
 
     def _mark_machine_ok(self, job_name):
         """任务在这台机器上真打成功过，就把机型记到该文件名下。"""
@@ -4086,7 +4314,19 @@ class CwsInfoWindow(tk.Toplevel):
                          % (fmt_duration(g("actual_s")), int(g("prints") or 1))))
         elif g("total_s"):
             rows.append((t("预估用时"), t("约 %s") % fmt_duration(g("total_s"))))
-        cached = (load_slices().get(str(info.get("file") or "")) or {})
+        name = str(info.get("file") or "")
+        data = load_slices()
+        cached = dict(data.get(name) or {})
+        if not (cached.get("md5") and cached.get("machine_ok")):
+            # 改过名的文件：按 MD5 把旧名字下记的 MD5/机型补上
+            for other in md5_alias_names(name, cached.get("md5"), data):
+                rec = data.get(other) or {}
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("md5") and not cached.get("md5"):
+                    cached["md5"] = rec["md5"]
+                if rec.get("machine_ok") and not cached.get("machine_ok"):
+                    cached["machine_ok"] = rec["machine_ok"]
         if cached.get("md5"):
             rows.append((t("文件 MD5"), cached["md5"]))
         if cached.get("machine_ok"):
@@ -4178,7 +4418,7 @@ class HistoryWindow(tk.Toplevel):
         super().__init__(master)
         self.title("打印历史")
         self.configure(bg=THEME["bg"])
-        self._win_w, self._win_h = int(1020 * s), int(520 * s)
+        self._win_w, self._win_h = int(1180 * s), int(520 * s)
         self.s = s
         self._all = list(records or [])
         self._filter = None
@@ -4204,7 +4444,7 @@ class HistoryWindow(tk.Toplevel):
         self.lbl_count.pack(side="right")
 
         cols = (("end", t("结束时间"), 132), ("printer", t("打印机"), 140),
-                ("name", t("任务名"), 226), ("md5", "MD5", 96),
+                ("name", t("任务名"), 230), ("md5", "MD5", 252),
                 ("status", t("状态"), 74),
                 ("slices", t("层数"), 56), ("elapsed", t("用时"), 96),
                 ("avg", t("平均层时"), 88))
@@ -4215,7 +4455,8 @@ class HistoryWindow(tk.Toplevel):
         for key, title, px in cols:
             self.tree.heading(key, text=title)
             self.tree.column(key, width=int(px * s), stretch=(key == "name"),
-                             anchor="w" if key in ("end", "printer", "name", "status") else "e")
+                             anchor="w" if key in ("end", "printer", "name", "md5", "status")
+                             else "e")
         self.tree.pack(side="left", fill="both", expand=True)
         sb = SlimScrollbar(wrap, self.tree, s=s)
         sb.pack(side="left", fill="y", padx=(int(2 * s), 0))
@@ -4293,7 +4534,7 @@ class HistoryWindow(tk.Toplevel):
                 end_txt,
                 r.get("pname") or (r.get("sn") or "未标注"),
                 r.get("name") or "\u2014",
-                (self._md5_of(r.get("name")) or "\u2014")[:12],
+                self._md5_of(r.get("name")) or "\u2014",
                 STATUS_CN.get(raw, raw or "\u2014"),
                 r.get("slices") or 0,
                 fmt_duration(elapsed / 1000.0) if elapsed else "\u2014",
